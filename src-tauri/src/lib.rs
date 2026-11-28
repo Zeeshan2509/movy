@@ -1,4 +1,8 @@
 use aes::Aes256;
+use aes_gcm::{
+    aead::{Aead, KeyInit},
+    Aes256Gcm, Nonce,
+};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
@@ -16,6 +20,11 @@ use url::Url;
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MEGAPLAY_ENC_KEY: &[u8] = b"i?LMTAx0Q6,:}50U";
 const MEGAPLAY_ENC_IV: &[u8] = b"W0;27ToaUpl_P%'c";
+const VIDROCK_AES_KEY: [u8; 32] = [
+    0x7f, 0x3e, 0x9c, 0x2a, 0x8b, 0x5d, 0x1f, 0x4e, 0x6a, 0x9c, 0x3b, 0x7d, 0x2e, 0x5f, 0x8a, 0x1c,
+    0x4b, 0x6d, 0x9e, 0x2f, 0x5a, 0x8c, 0x1b, 0x4d, 0x7e, 0x9f, 0x2a, 0x5c, 0x8b, 0x1d, 0x4e, 0x7f,
+];
+const VIDORA_PLAYER_KEY: &str = "3a67e8866ae1d2bb9e81fe7f73315a56eb3bdf5e3e755c7554c8be6910aa6b13";
 
 static PROXY_PORT: OnceLock<u16> = OnceLock::new();
 
@@ -66,6 +75,8 @@ struct ResolvedServer {
     note: String,
     flag_code: String,
     sources: Vec<ResolvedSource>,
+    #[serde(skip_serializing)]
+    raw_stream_url: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -170,6 +181,40 @@ struct MegaplaySourcesResponse {
     enc: Option<String>,
     sources: Option<Vec<MegaplaySource>>,
     tracks: Option<Vec<MegaplayTrack>>,
+}
+
+#[derive(Deserialize)]
+struct VidrockServerEntry {
+    url: Option<String>,
+    language: Option<String>,
+    flag: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VidoraSourceEntry {
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VidoraResolveResponse {
+    result: Option<bool>,
+    sources: Option<Vec<VidoraSourceEntry>>,
+}
+
+#[derive(Deserialize)]
+struct VidoraSubtitleEntry {
+    language: Option<String>,
+    #[serde(rename = "languageName")]
+    language_name: Option<String>,
+    label: Option<String>,
+    src: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VidoraSubtitlesResponse {
+    tracks: Option<Vec<VidoraSubtitleEntry>>,
 }
 
 fn make_agent(timeout_secs: u64) -> ureq::Agent {
@@ -374,7 +419,7 @@ fn resolve_from_buzz_host(
     let embed_url = format!("{host}{embed_path}");
     let agent = make_agent(7);
 
-    let html = match agent
+    let (cookie_pair, html) = match agent
         .get(&embed_url)
         .set("User-Agent", BROWSER_UA)
         .set("Referer", "https://www.2embed.cc/")
@@ -384,10 +429,17 @@ fn resolve_from_buzz_host(
         )
         .call()
     {
-        Ok(resp) => match resp.into_string() {
-            Ok(text) => text,
-            Err(_) => return Vec::new(),
-        },
+        Ok(resp) => {
+            let cookie = resp
+                .header("set-cookie")
+                .and_then(|s| s.split(';').next())
+                .unwrap_or("")
+                .to_string();
+            match resp.into_string() {
+                Ok(text) => (cookie, text),
+                Err(_) => return Vec::new(),
+            }
+        }
         Err(_) => return Vec::new(),
     };
 
@@ -447,12 +499,16 @@ fn resolve_from_buzz_host(
             sources_url.push_str(&encode_uri_component(&token));
         }
 
-        if let Ok(src_resp) = agent
+        let mut src_req = agent
             .get(&sources_url)
             .set("User-Agent", BROWSER_UA)
             .set("Referer", &embed_url)
-            .call()
-        {
+            .set("X-Requested-With", "XMLHttpRequest");
+        if !cookie_pair.is_empty() {
+            src_req = src_req.set("Cookie", &cookie_pair);
+        }
+
+        if let Ok(src_resp) = src_req.call() {
             if let Ok(src_json) = src_resp.into_json::<BuzzSourcesResponse>() {
                 if let Some(extra) = src_json.servers {
                     if !extra.is_empty() {
@@ -500,6 +556,7 @@ fn resolve_from_buzz_host(
                 let embed_url = embed_url.clone();
                 let token = token.clone();
                 let base_host = base_host.clone();
+                let cookie_pair = cookie_pair.clone();
                 scope.spawn(move || -> Option<ResolvedServer> {
                     let srv_ref = srv.server_ref()?;
                     let mut play_url = format!(
@@ -512,12 +569,15 @@ fn resolve_from_buzz_host(
                     }
 
                     let thread_agent = make_agent(6);
-                    let play_resp = thread_agent
+                    let mut play_req = thread_agent
                         .get(&play_url)
                         .set("User-Agent", BROWSER_UA)
                         .set("Referer", &embed_url)
-                        .call()
-                        .ok()?;
+                        .set("X-Requested-With", "XMLHttpRequest");
+                    if !cookie_pair.is_empty() {
+                        play_req = play_req.set("Cookie", &cookie_pair);
+                    }
+                    let play_resp = play_req.call().ok()?;
                     let play_json: BuzzPlayResponse = play_resp.into_json().ok()?;
                     let raw_stream_url = play_json.url?;
                     let abs_stream_url = base_host.join(&raw_stream_url).ok()?.to_string();
@@ -562,6 +622,7 @@ fn resolve_from_buzz_host(
                         tag: tag.clone(),
                         note: note.clone(),
                         flag_code: flag_code.clone(),
+                        raw_stream_url: abs_stream_url,
                         sources: vec![ResolvedSource {
                             id: format!("{tag}-auto"),
                             label: format!("{name} · Auto"),
@@ -583,6 +644,344 @@ fn resolve_from_buzz_host(
             .filter_map(|h| h.join().ok().flatten())
             .collect()
     })
+}
+
+fn decrypt_vidrock_url(enc: &str) -> Option<String> {
+    let mut b64 = enc.replace('-', "+").replace('_', "/");
+    let rem = b64.len() % 4;
+    if rem != 0 {
+        b64.extend(std::iter::repeat('=').take(4 - rem));
+    }
+    let raw = BASE64_STD.decode(b64.as_bytes()).ok()?;
+    if raw.len() < 28 {
+        return None;
+    }
+    let cipher = Aes256Gcm::new_from_slice(&VIDROCK_AES_KEY).ok()?;
+    let nonce = Nonce::from_slice(&raw[..12]);
+    let plain = cipher.decrypt(nonce, &raw[12..]).ok()?;
+    String::from_utf8(plain).ok()
+}
+
+fn normalize_vidrock_flag(raw_flag: Option<&str>, language: &str) -> String {
+    let f = raw_flag.unwrap_or("").trim().to_ascii_lowercase();
+    if f == "ind" || f == "in" {
+        return "in".to_string();
+    }
+    if f == "default" || f.is_empty() {
+        let low = language.to_ascii_lowercase();
+        if low.contains("hindi") || low.contains("indian") {
+            return "in".to_string();
+        }
+        if low.contains("french") {
+            return "fr".to_string();
+        }
+        if low.contains("german") {
+            return "de".to_string();
+        }
+        if low.contains("spanish") || low.contains("latino") {
+            return "mx".to_string();
+        }
+        return "us".to_string();
+    }
+    f.chars().take(2).collect()
+}
+
+fn resolve_from_vidrock(
+    media_type: &str,
+    lookup_id: &str,
+    season: u32,
+    episode: u32,
+) -> Vec<ResolvedServer> {
+    let encoded_id = encode_uri_component(lookup_id);
+    let api_url = if media_type == "tv" {
+        format!("https://vidrock.net/api/tv/{encoded_id}/{season}/{episode}")
+    } else {
+        format!("https://vidrock.net/api/movie/{encoded_id}")
+    };
+    let referer = "https://vidrock.net/";
+    let agent = make_agent(7);
+
+    let data: HashMap<String, VidrockServerEntry> = match agent
+        .get(&api_url)
+        .set("User-Agent", BROWSER_UA)
+        .set("Referer", referer)
+        .call()
+    {
+        Ok(resp) => match resp.into_json() {
+            Ok(val) => val,
+            Err(_) => return Vec::new(),
+        },
+        Err(_) => return Vec::new(),
+    };
+
+    let entries: Vec<(String, VidrockServerEntry)> = data
+        .into_iter()
+        .filter(|(_, v)| v.url.as_deref().map(|s| !s.is_empty()).unwrap_or(false))
+        .collect();
+    if entries.is_empty() {
+        return Vec::new();
+    }
+
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (server_name, entry))| {
+                scope.spawn(move || -> Option<ResolvedServer> {
+                    let enc = entry.url.as_deref()?;
+                    let raw_url = decrypt_vidrock_url(enc)?;
+                    if !is_allowed_http_url(&raw_url) {
+                        return None;
+                    }
+                    let is_hls = entry.kind.as_deref() == Some("hls")
+                        || raw_url.contains(".m3u8")
+                        || raw_url.contains("/hls");
+
+                    let thread_agent = make_agent(6);
+                    if is_hls {
+                        let check = thread_agent
+                            .get(&raw_url)
+                            .set("User-Agent", BROWSER_UA)
+                            .set("Referer", referer)
+                            .set("Origin", "https://vidrock.net")
+                            .call()
+                            .ok()?;
+                        let body = check.into_string().ok()?;
+                        if !body.contains("#EXTM3U") {
+                            return None;
+                        }
+                    } else {
+                        let check = thread_agent
+                            .get(&raw_url)
+                            .set("User-Agent", BROWSER_UA)
+                            .set("Referer", referer)
+                            .set("Range", "bytes=0-0")
+                            .call()
+                            .ok()?;
+                        if check.status() >= 400 {
+                            return None;
+                        }
+                    }
+
+                    let lang = entry.language.as_deref().unwrap_or("").trim();
+                    let note = if lang.is_empty() {
+                        "Original audio".to_string()
+                    } else if lang.to_ascii_lowercase().contains("audio") {
+                        lang.to_string()
+                    } else {
+                        format!("{lang} audio")
+                    };
+                    let flag_code = normalize_vidrock_flag(entry.flag.as_deref(), lang);
+                    let tag = format!("vidrock-{}-{idx}", sanitize_slug(&server_name));
+                    let proxied_url = if is_hls {
+                        build_hls_proxy_url(&raw_url, referer)
+                    } else {
+                        build_seg_proxy_url(&raw_url, referer)
+                    };
+
+                    Some(ResolvedServer {
+                        id: tag.clone(),
+                        name: server_name.clone(),
+                        tag: tag.clone(),
+                        note: note.clone(),
+                        flag_code: flag_code.clone(),
+                        raw_stream_url: raw_url,
+                        sources: vec![ResolvedSource {
+                            id: format!("{tag}-auto"),
+                            label: format!("{server_name} · Auto"),
+                            quality: "Auto".to_string(),
+                            kind: if is_hls { "hls" } else { "mp4" }.to_string(),
+                            url: proxied_url,
+                            note: Some(note),
+                            server_name,
+                            server_tag: tag,
+                            flag_code,
+                        }],
+                    })
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    })
+}
+
+fn resolve_from_vidora(
+    media_type: &str,
+    lookup_id: &str,
+    season: u32,
+    episode: u32,
+) -> Vec<ResolvedServer> {
+    let encoded_id = encode_uri_component(lookup_id);
+    let api_url = if media_type == "tv" {
+        format!("https://moviesapi.to/api/vidora/v1/tv/{encoded_id}/{season}/{episode}")
+    } else {
+        format!("https://moviesapi.to/api/vidora/v1/movie/{encoded_id}")
+    };
+    let referer = "https://moviesapi.to/";
+    let agent = make_agent(7);
+
+    let data: VidoraResolveResponse = match agent
+        .get(&api_url)
+        .set("User-Agent", BROWSER_UA)
+        .set("x-player-key", VIDORA_PLAYER_KEY)
+        .set("Referer", referer)
+        .call()
+    {
+        Ok(resp) => match resp.into_json() {
+            Ok(val) => val,
+            Err(_) => return Vec::new(),
+        },
+        Err(_) => return Vec::new(),
+    };
+
+    if data.result != Some(true) {
+        return Vec::new();
+    }
+    let sources = data.sources.unwrap_or_default();
+    if sources.is_empty() {
+        return Vec::new();
+    }
+
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = sources
+            .into_iter()
+            .enumerate()
+            .map(|(idx, src)| {
+                scope.spawn(move || -> Option<ResolvedServer> {
+                    let raw_url = src.url.filter(|u| is_allowed_http_url(u))?;
+                    let is_hls = raw_url.contains(".m3u8") || !raw_url.contains(".mp4");
+                    let thread_agent = make_agent(6);
+                    if is_hls {
+                        let check = thread_agent
+                            .get(&raw_url)
+                            .set("User-Agent", BROWSER_UA)
+                            .set("Referer", referer)
+                            .call()
+                            .ok()?;
+                        let body = check.into_string().ok()?;
+                        if !body.contains("#EXTM3U") {
+                            return None;
+                        }
+                    }
+
+                    let server_name = if idx == 0 {
+                        "Vidora".to_string()
+                    } else {
+                        format!("Vidora {}", idx + 1)
+                    };
+                    let tag = format!("vidora-{idx}");
+                    let proxied_url = if is_hls {
+                        build_hls_proxy_url(&raw_url, referer)
+                    } else {
+                        build_seg_proxy_url(&raw_url, referer)
+                    };
+
+                    Some(ResolvedServer {
+                        id: tag.clone(),
+                        name: server_name.clone(),
+                        tag: tag.clone(),
+                        note: "English audio".to_string(),
+                        flag_code: "us".to_string(),
+                        raw_stream_url: raw_url,
+                        sources: vec![ResolvedSource {
+                            id: format!("{tag}-auto"),
+                            label: format!("{server_name} · Auto"),
+                            quality: "Auto".to_string(),
+                            kind: if is_hls { "hls" } else { "mp4" }.to_string(),
+                            url: proxied_url,
+                            note: Some("English audio".to_string()),
+                            server_name,
+                            server_tag: tag,
+                            flag_code: "us".to_string(),
+                        }],
+                    })
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    })
+}
+
+fn fetch_vidora_subtitles(
+    media_type: &str,
+    lookup_id: &str,
+    season: u32,
+    episode: u32,
+) -> Vec<AnimeSubtitleTrack> {
+    if lookup_id.is_empty() {
+        return Vec::new();
+    }
+    let encoded_id = encode_uri_component(lookup_id);
+    let sub_url = if media_type == "tv" {
+        format!("https://moviesapi.to/api/vidora/v1/subtitles/tv/{encoded_id}/{season}/{episode}")
+    } else {
+        format!("https://moviesapi.to/api/vidora/v1/subtitles/movie/{encoded_id}")
+    };
+    let agent = make_agent(5);
+    let data: VidoraSubtitlesResponse = match agent
+        .get(&sub_url)
+        .set("User-Agent", BROWSER_UA)
+        .set("x-player-key", VIDORA_PLAYER_KEY)
+        .set("Referer", "https://moviesapi.to/")
+        .call()
+    {
+        Ok(resp) => match resp.into_json() {
+            Ok(val) => val,
+            Err(_) => return Vec::new(),
+        },
+        Err(_) => return Vec::new(),
+    };
+
+    let Ok(base) = Url::parse("https://moviesapi.to/api/vidora/") else {
+        return Vec::new();
+    };
+    let mut tracks = Vec::new();
+    for tr in data.tracks.unwrap_or_default() {
+        let Some(src) = tr.src.filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let code = tr.language.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+        let label = tr
+            .label
+            .as_deref()
+            .or(tr.language_name.as_deref())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if code != "en" && code != "eng" && !label.to_ascii_lowercase().contains("english") {
+            continue;
+        }
+        let Ok(abs) = base.join(&src) else {
+            continue;
+        };
+        let abs_str = abs.to_string();
+        let track_type = if abs_str.to_ascii_lowercase().contains(".vtt") {
+            "vtt"
+        } else {
+            "srt"
+        };
+        tracks.push(AnimeSubtitleTrack {
+            id: format!("vidora-sub-{}", tracks.len()),
+            language: if label.is_empty() {
+                "English".to_string()
+            } else {
+                label
+            },
+            lang_code: "en".to_string(),
+            url: build_seg_proxy_url(&abs_str, "https://moviesapi.to/"),
+            track_type: track_type.to_string(),
+            server: "stream".to_string(),
+        });
+    }
+    tracks
 }
 
 fn decrypt_megaplay_enc(enc: &str) -> Option<String> {
@@ -756,33 +1155,73 @@ fn handle_resolve_request(request: tiny_http::Request, query: &HashMap<String, S
         return;
     }
 
-    let mut servers = Vec::new();
-    for lookup_id in &id_candidates {
-        servers = resolve_from_buzz_host(
-            "https://vidsrc.buzz",
-            media_type,
-            lookup_id,
-            season,
-            episode,
-        );
-        if !servers.is_empty() {
-            break;
-        }
-    }
-
-    if servers.is_empty() {
+    let primary_id = id_candidates[0];
+    let try_candidates = |resolver: fn(&str, &str, u32, u32) -> Vec<ResolvedServer>| -> Vec<ResolvedServer> {
         for lookup_id in &id_candidates {
-            servers = resolve_from_buzz_host(
-                "https://videm.buzz",
-                media_type,
-                lookup_id,
-                season,
-                episode,
-            );
-            if !servers.is_empty() {
-                break;
+            let list = resolver(media_type, lookup_id, season, episode);
+            if !list.is_empty() {
+                return list;
             }
         }
+        Vec::new()
+    };
+
+    let (buzz_list, videm_list, vidrock_list, vidora_list, subtitles) = std::thread::scope(|scope| {
+        let h_buzz = scope.spawn(|| {
+            for lookup_id in &id_candidates {
+                let list = resolve_from_buzz_host(
+                    "https://vidsrc.buzz",
+                    media_type,
+                    lookup_id,
+                    season,
+                    episode,
+                );
+                if !list.is_empty() {
+                    return list;
+                }
+            }
+            Vec::new()
+        });
+        let h_videm = scope.spawn(|| {
+            for lookup_id in &id_candidates {
+                let list = resolve_from_buzz_host(
+                    "https://videm.buzz",
+                    media_type,
+                    lookup_id,
+                    season,
+                    episode,
+                );
+                if !list.is_empty() {
+                    return list;
+                }
+            }
+            Vec::new()
+        });
+        let h_vidrock = scope.spawn(|| try_candidates(resolve_from_vidrock));
+        let h_vidora = scope.spawn(|| try_candidates(resolve_from_vidora));
+        let h_subs = scope.spawn(|| fetch_vidora_subtitles(media_type, primary_id, season, episode));
+
+        (
+            h_buzz.join().unwrap_or_default(),
+            h_videm.join().unwrap_or_default(),
+            h_vidrock.join().unwrap_or_default(),
+            h_vidora.join().unwrap_or_default(),
+            h_subs.join().unwrap_or_default(),
+        )
+    });
+
+    let mut seen_stream_urls = HashSet::new();
+    let mut servers = Vec::new();
+    for srv in buzz_list
+        .into_iter()
+        .chain(videm_list)
+        .chain(vidrock_list)
+        .chain(vidora_list)
+    {
+        if !srv.raw_stream_url.is_empty() && !seen_stream_urls.insert(srv.raw_stream_url.clone()) {
+            continue;
+        }
+        servers.push(srv);
     }
 
     let language_tier = |srv: &ResolvedServer| -> u8 {
@@ -807,7 +1246,11 @@ fn handle_resolve_request(request: tiny_http::Request, query: &HashMap<String, S
         (tier, hls_rank)
     });
 
-    respond_json(request, 200, &serde_json::json!({ "servers": servers }));
+    respond_json(
+        request,
+        200,
+        &serde_json::json!({ "servers": servers, "subtitles": subtitles }),
+    );
 }
 
 fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, String>) {
@@ -885,7 +1328,7 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
         std::thread::scope(|scope| {
             let handles: Vec<_> = candidates
                 .into_iter()
-                .take(4)
+                .take(8)
                 .enumerate()
                 .map(|(i, entry)| {
                     scope.spawn(move || -> Option<(ResolvedSource, Vec<AnimeSubtitleTrack>)> {
@@ -1855,5 +2298,5 @@ pub fn run() {
             cancel_tauri_download
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Moviesx application");
+        .expect("error while running ShaniFlix application");
 }

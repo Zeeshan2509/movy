@@ -38,8 +38,6 @@
     overscroll-behavior: none;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   }
 
   body {
@@ -52,39 +50,52 @@
     overscroll-behavior-y: none;
   }
 
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-  }
-
-  *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  *::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: 9999px;
-  }
-
-  *::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.36);
-  }
-
-  *::-webkit-scrollbar-corner,
-  *::-webkit-scrollbar-button {
-    width: 0;
-    height: 0;
-    display: none;
-  }
-
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
+}
+
+/* Use custom WebKit scrollbars in Chromium/WebView2 without arrows; use standard thin scrollbars only where ::-webkit-scrollbar is unsupported (Firefox) */
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+
+*::-webkit-scrollbar-corner,
+*::-webkit-scrollbar-button,
+*::-webkit-scrollbar-button:single-button,
+*::-webkit-scrollbar-button:start:decrement,
+*::-webkit-scrollbar-button:end:increment,
+*::-webkit-scrollbar-button:vertical:decrement,
+*::-webkit-scrollbar-button:vertical:increment,
+*::-webkit-scrollbar-button:horizontal:decrement,
+*::-webkit-scrollbar-button:horizontal:increment {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+  -webkit-appearance: none;
 }
 
 .layout-container {
@@ -204,9 +215,8 @@
   height: 38px;
   border-radius: 9999px;
   color: #fff;
-  background-color: rgba(15, 15, 15, 0.72);
+  background-color: rgba(18, 18, 18, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(8px);
   transition: background-color 0.15s, border-color 0.15s, transform 0.15s;
 }
 
@@ -216,7 +226,7 @@
 }
 
 .mv-icon-btn:hover {
-  background-color: rgba(24, 24, 24, 0.92);
+  background-color: rgba(28, 28, 28, 0.96);
   border-color: rgba(255, 255, 255, 0.35);
 }
 
@@ -244,6 +254,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
+  transform: translateZ(0);
   -webkit-mask-image: linear-gradient(#000 0% 58%, rgba(0,0,0,0.84) 72%, rgba(0,0,0,0.6) 82%, rgba(0,0,0,0.36) 90%, rgba(0,0,0,0.16) 96%, transparent 100%);
   mask-image: linear-gradient(#000 0% 58%, rgba(0,0,0,0.84) 72%, rgba(0,0,0,0.6) 82%, rgba(0,0,0,0.36) 90%, rgba(0,0,0,0.16) 96%, transparent 100%);
 }
@@ -354,9 +365,11 @@
   box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.8), 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
-.scrollbar-styles {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+@supports not selector(::-webkit-scrollbar) {
+  .scrollbar-styles {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
 }
 
 .scrollbar-styles::-webkit-scrollbar {
@@ -376,7 +389,17 @@
 .scrollbar-styles::-webkit-scrollbar-button {
   width: 0;
   height: 0;
-  display: none;
+  display: none !important;
+}
+
+/* Scroll performance isolation for off-screen rails and media cards */
+.mv-rail-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+.mv-card-item {
+  contain: layout style;
 }
 
 /* Original Movy ScrollRow (horizontal rail with drag inertia, sentinels, and edge fades) */
@@ -410,6 +433,7 @@
   overscroll-behavior-x: contain;
   overscroll-behavior-y: auto;
   touch-action: pan-x pan-y;
+  will-change: scroll-position;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -474,6 +498,7 @@
   z-index: 2;
   pointer-events: none;
   opacity: 0;
+  transform: translateZ(0);
   background: linear-gradient(
     var(--row-fade-dir, to left),
     var(--ink-950) 0%,
@@ -834,9 +859,14 @@
   }
 }
 
+@supports not selector(::-webkit-scrollbar) {
+  .vp-root .custom-vertical-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+  }
+}
+
 .vp-root .custom-vertical-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
   overflow-x: hidden;
 }
 
@@ -854,6 +884,12 @@
   background: rgba(255, 255, 255, 0.2);
   border: none;
   border-radius: 10px;
+}
+
+.vp-root .custom-vertical-scroll::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 .vp-notfound-icon {

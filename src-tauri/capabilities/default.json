@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default runtime permissions for Moviesx",
+  "description": "Default runtime permissions for ShaniFlix",
   "windows": ["main"],
   "permissions": [
     "core:default"

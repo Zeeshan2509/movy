@@ -1,22 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
   <defs>
-    <clipPath id="arch">
-      <path d="M0 0h100v100Q50 91.5 0 100Z" />
-    </clipPath>
-    <linearGradient id="diagL" x1="11" y1="0" x2="50" y2="100" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#eb0d18" />
+    <linearGradient id="sf-top" x1="10" y1="9" x2="90" y2="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#99050c" />
+      <stop offset="0.35" stop-color="#b1060f" />
+      <stop offset="1" stop-color="#c40812" />
+    </linearGradient>
+    <linearGradient id="sf-bot" x1="10" y1="91" x2="90" y2="91" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c40812" />
+      <stop offset="0.65" stop-color="#b1060f" />
+      <stop offset="1" stop-color="#99050c" />
+    </linearGradient>
+    <linearGradient id="sf-diag" x1="14" y1="0" x2="86" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f40a16" />
+      <stop offset="0.5" stop-color="#e50914" />
       <stop offset="1" stop-color="#d50914" />
     </linearGradient>
-    <linearGradient id="diagR" x1="89" y1="0" x2="50" y2="100" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#b1060f" />
-      <stop offset="0.6" stop-color="#8e050d" />
-      <stop offset="1" stop-color="#650307" />
-    </linearGradient>
+    <filter id="sf-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="0" stdDeviation="2.6" flood-color="#000000" flood-opacity="0.55" />
+    </filter>
+    <clipPath id="sf-bounds">
+      <rect x="10" y="0" width="80" height="100" />
+    </clipPath>
   </defs>
-  <g clip-path="url(#arch)">
-    <path fill="#b1060f" d="M0 0h22v100H0z" />
-    <path fill="#e50914" d="M78 0h22v100H78z" />
-    <path fill="url(#diagR)" d="M78 0h22L61 100H39z" />
-    <path fill="url(#diagL)" d="M0 0h22l39 100H39z" />
+  <g clip-path="url(#sf-bounds)">
+    <path fill="url(#sf-top)" d="M10 0h80v18H10z" />
+    <path fill="url(#sf-bot)" d="M10 82h80v18H10z" />
+    <path fill="url(#sf-diag)" filter="url(#sf-shadow)" d="M10 0h8l72 82v18h-8L10 18z" />
   </g>
 </svg>

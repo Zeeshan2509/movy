@@ -105,7 +105,12 @@ export const HeroBillboard: React.FC<HeroBillboardProps> = ({
                       <span className="text-[12px] md:text-[13px] tracking-[-0.02em]">10</span>
                     </span>
                     <span>
-                      #{rankNum} in {current.mediaType === 'tv' ? 'TV shows' : 'movies'}
+                      #{rankNum} in{' '}
+                      {current.mediaType === 'tv'
+                        ? 'TV shows'
+                        : current.mediaType === 'anime'
+                          ? 'anime'
+                          : 'movies'}
                     </span>
                   </span>
                 </div>

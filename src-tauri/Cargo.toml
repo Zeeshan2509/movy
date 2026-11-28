@@ -1,8 +1,8 @@
 [package]
 name = "moviesx"
 version = "0.2.1"
-description = "Moviesx - Ad-free streaming app for movies, TV shows, and anime"
-authors = ["Moviesx"]
+description = "ShaniFlix - Ad-free streaming app for movies, TV shows, and anime"
+authors = ["ShaniFlix"]
 edition = "2021"
 
 [lib]
@@ -20,6 +20,7 @@ tiny_http = "0.12"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 url = "2"
 aes = "0.8"
+aes-gcm = "0.10"
 cbc = { version = "0.1", features = ["block-padding"] }
 base64 = "0.22"
 dirs = "5"

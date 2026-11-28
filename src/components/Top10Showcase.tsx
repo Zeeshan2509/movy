@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ChevronLeft, Star } from 'lucide-react';
 import { HorizontalRail } from '@/src/components/HorizontalRail';
 import { MediaCard } from '@/src/components/MediaCard';
+import { useWatchProgress } from '@/src/hooks/useWatchProgress';
 import { fetchTmdbDetail } from '@/src/services/api';
 import type { MediaItem } from '@/src/types/media';
 
@@ -11,6 +12,7 @@ interface Top10ShowcaseProps {
 }
 
 export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect }) => {
+  const { getItemProgress } = useWatchProgress();
   const [trailerOpen, setTrailerOpen] = useState<'mobile' | 'desktop' | null>(null);
   const [leadDetail, setLeadDetail] = useState<MediaItem | null>(null);
 
@@ -45,11 +47,11 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
   const trailerKey = featured.videos?.[0]?.key ?? null;
 
   return (
-    <section aria-label="TOP 10 on Moviesx" className="layout-container">
+    <section aria-label="TOP 10 on ShaniFlix" className="layout-container">
       <div className="flex items-start justify-between gap-4 mb-3 md:mb-4">
         <div className="min-w-0">
           <h2 className="text-lg md:text-[22px] font-semibold leading-tight tracking-[-0.015em] text-[#f2f2f2] truncate">
-            TOP 10 on Moviesx
+            TOP 10 on ShaniFlix
           </h2>
         </div>
       </div>
@@ -155,7 +157,13 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
         <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
           {rest.map((item, idx) => (
             <div key={item.id} className="w-[140px] sm:w-[160px] shrink-0">
-              <MediaCard item={item} fluid rank={idx + 2} onSelect={onSelect} />
+              <MediaCard
+                item={item}
+                fluid
+                rank={idx + 2}
+                progressRecord={getItemProgress(item)}
+                onSelect={onSelect}
+              />
             </div>
           ))}
         </div>
@@ -291,7 +299,13 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
           {/* Ranks #2–#10 */}
           {rest.map((item, idx) => (
             <div key={item.id} className="w-[200px] shrink-0">
-              <MediaCard item={item} fluid rank={idx + 2} onSelect={onSelect} />
+              <MediaCard
+                item={item}
+                fluid
+                rank={idx + 2}
+                progressRecord={getItemProgress(item)}
+                onSelect={onSelect}
+              />
             </div>
           ))}
         </HorizontalRail>

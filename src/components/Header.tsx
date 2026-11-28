@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { Bookmark, Download, X } from 'lucide-react';
-import { MoviesxMark } from '@/src/components/BrandMark';
+import { ShaniFlixMark } from '@/src/components/BrandMark';
 import { HeaderSearch } from '@/src/components/HeaderSearch';
 import { useDownloadManager } from '@/src/context/DownloadContext';
 import type { MediaItem, NavTab } from '@/src/types/media';
@@ -311,10 +311,21 @@ export const Header: React.FC<HeaderProps> = ({
   });
 
   useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 24);
-    handleScroll();
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      const next = window.scrollY > 24;
+      setScrolled((prev) => (prev === next ? prev : next));
+    };
+    const handleScroll = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+    sync();
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', handleScroll);
+    };
   }, []);
 
   const desktopMarkerStyle = useSlidingMarker('desktop-nav', desktopNavLinksRef, activeTab);
@@ -373,9 +384,9 @@ export const Header: React.FC<HeaderProps> = ({
                 }
               }}
               className="relative z-10 inline-flex items-center shrink-0 drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)] focus:outline-none focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-4 rounded"
-              aria-label="Movy Home"
+              aria-label="ShaniFlix Home"
             >
-              <MoviesxMark className="shrink-0 h-8 md:h-9 w-auto" />
+              <ShaniFlixMark className="shrink-0 h-8 md:h-9 w-auto" />
             </a>
 
             {/* Right Unified Nav Cluster (Desktop) — Original Movy LayoutGroup glide */}

@@ -1,30 +1,47 @@
 import React from 'react';
 import type { StreamingProviderId } from '@/src/types/media';
 
-export const MoviesxMark: React.FC<{ className?: string }> = ({ className = 'h-7 w-7' }) => (
+export const ShaniFlixMark: React.FC<{ className?: string }> = ({ className = 'h-7 w-7' }) => (
   <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
     <defs>
-      <clipPath id="moviesx-arch">
-        <path d="M0 0h100v100Q50 91.5 0 100Z" />
-      </clipPath>
-      <linearGradient id="moviesx-dl" x1="11" y1="0" x2="50" y2="100" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stopColor="#eb0d18" />
+      <linearGradient id="shaniflix-bar-top" x1="10" y1="9" x2="90" y2="9" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#99050c" />
+        <stop offset="0.35" stopColor="#b1060f" />
+        <stop offset="1" stopColor="#c40812" />
+      </linearGradient>
+      <linearGradient id="shaniflix-bar-bot" x1="10" y1="91" x2="90" y2="91" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#c40812" />
+        <stop offset="0.65" stopColor="#b1060f" />
+        <stop offset="1" stopColor="#99050c" />
+      </linearGradient>
+      <linearGradient id="shaniflix-diag" x1="14" y1="0" x2="86" y2="100" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#f40a16" />
+        <stop offset="0.5" stopColor="#e50914" />
         <stop offset="1" stopColor="#d50914" />
       </linearGradient>
-      <linearGradient id="moviesx-dr" x1="89" y1="0" x2="50" y2="100" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stopColor="#b1060f" />
-        <stop offset="0.6" stopColor="#8e050d" />
-        <stop offset="1" stopColor="#650307" />
-      </linearGradient>
+      <filter id="shaniflix-fold-shadow" x="-15%" y="-15%" width="130%" height="130%">
+        <feDropShadow dx="0" dy="0" stdDeviation="2.6" floodColor="#000000" floodOpacity="0.55" />
+      </filter>
+      <clipPath id="shaniflix-bounds">
+        <rect x="10" y="0" width="80" height="100" />
+      </clipPath>
     </defs>
-    <g clipPath="url(#moviesx-arch)">
-      <path fill="#b1060f" d="M0 0h22v100H0z" />
-      <path fill="#e50914" d="M78 0h22v100H78z" />
-      <path fill="url(#moviesx-dr)" d="M78 0h22L61 100H39z" />
-      <path fill="url(#moviesx-dl)" d="M0 0h22l39 100H39z" />
+    <g clipPath="url(#shaniflix-bounds)">
+      {/* Top parallel horizontal ribbon */}
+      <path fill="url(#shaniflix-bar-top)" d="M10 0h80v18H10z" />
+      {/* Bottom parallel horizontal ribbon (spaced cleanly apart for tall S silhouette) */}
+      <path fill="url(#shaniflix-bar-bot)" d="M10 82h80v18H10z" />
+      {/* Seamless Netflix-style diagonal fold connecting top-left to bottom-right to form S */}
+      <path
+        fill="url(#shaniflix-diag)"
+        filter="url(#shaniflix-fold-shadow)"
+        d="M10 0h8l72 82v18h-8L10 18z"
+      />
     </g>
   </svg>
 );
+
+export const MoviesxMark = ShaniFlixMark;
 
 export const ProviderWordmark: React.FC<{ id: StreamingProviderId; active?: boolean }> = ({
   id,

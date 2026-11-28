@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Download,
   FileText,
   Film,
@@ -11,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { useDownloadManager } from '@/src/context/DownloadContext';
-import { fetchTmdbDetail } from '@/src/services/api';
+import {
+  fetchAnimeDetailAndEpisodes,
+  fetchTmdbDetail,
+  fetchTvSeasonEpisodes,
+} from '@/src/services/api';
 import {
   expandSourcesForDownload,
   fetchAnimeEpisodeStream,
@@ -63,6 +68,19 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
     setDownloadsOpen,
   } = useDownloadManager();
 
+  const [hydratedItem, setHydratedItem] = useState<MediaItem | null>(item);
+  const [selectedSeason, setSelectedSeason] = useState<number>(
+    episode?.seasonNumber ?? seasonNumber,
+  );
+  const [selectedEpisodeNumber, setSelectedEpisodeNumber] = useState<number>(
+    episode?.episodeNumber ?? 1,
+  );
+  const [selectedAnimeAudio, setSelectedAnimeAudio] = useState<'sub' | 'dub'>(animeAudio);
+  const [episodesList, setEpisodesList] = useState<MediaEpisode[]>(
+    episode ? [episode] : [],
+  );
+  const [episodesLoading, setEpisodesLoading] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [sources, setSources] = useState<StreamSourceOption[]>([]);
   const [subtitles, setSubtitles] = useState<SubtitleTrack[]>([]);
@@ -70,8 +88,99 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   const [errorReason, setErrorReason] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
+  // Sync initial context and hydrate show/anime metadata when modal opens
   useEffect(() => {
     if (!open || !item) return;
+
+    let cancelled = false;
+    const initSeason = episode?.seasonNumber ?? seasonNumber ?? 1;
+    const initEp = episode?.episodeNumber ?? 1;
+
+    setHydratedItem(item);
+    setSelectedSeason(initSeason);
+    setSelectedEpisodeNumber(initEp);
+    setSelectedAnimeAudio(animeAudio);
+    setEpisodesList(episode ? [episode] : []);
+
+    if (item.mediaType === 'anime') {
+      setEpisodesLoading(true);
+      fetchAnimeDetailAndEpisodes(item)
+        .then(({ item: enriched, episodes: animeEps }) => {
+          if (cancelled) return;
+          setHydratedItem(enriched);
+          if (animeEps.length > 0) {
+            setEpisodesList(animeEps);
+            setSelectedEpisodeNumber((prev) =>
+              animeEps.some((e) => e.episodeNumber === prev) ? prev : animeEps[0].episodeNumber,
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setEpisodesLoading(false);
+        });
+    } else if (!item.imdbId || (item.mediaType === 'tv' && !item.seasons && !item.seasonNumbers?.length)) {
+      fetchTmdbDetail(item)
+        .then((full) => {
+          if (!cancelled) setHydratedItem(full);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, item, seasonNumber, episode, animeAudio]);
+
+  // Load TV episodes list whenever selectedSeason changes
+  useEffect(() => {
+    if (!open || !item || item.mediaType !== 'tv') return;
+    let cancelled = false;
+    setEpisodesLoading(true);
+    const tmdbId = item.tmdbId ?? item.id;
+    fetchTvSeasonEpisodes(tmdbId, selectedSeason)
+      .then((eps) => {
+        if (cancelled || eps.length === 0) return;
+        setEpisodesList(eps);
+        setSelectedEpisodeNumber((prev) =>
+          eps.some((e) => e.episodeNumber === prev) ? prev : eps[0].episodeNumber,
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setEpisodesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, item, selectedSeason]);
+
+  const seasonNumbers = useMemo(() => {
+    const src = hydratedItem ?? item;
+    if (!src || src.mediaType !== 'tv') return [1];
+    if (src.seasonNumbers && src.seasonNumbers.length > 0) return src.seasonNumbers;
+    const count = Math.max(1, src.seasons || selectedSeason || 1);
+    return Array.from({ length: count }, (_, idx) => idx + 1);
+  }, [hydratedItem, item, selectedSeason]);
+
+  const activeEpisode = useMemo(() => {
+    const matched = episodesList.find((e) => e.episodeNumber === selectedEpisodeNumber);
+    if (matched) return matched;
+    if (
+      episode &&
+      (episode.seasonNumber ?? selectedSeason) === selectedSeason &&
+      episode.episodeNumber === selectedEpisodeNumber
+    ) {
+      return episode;
+    }
+    return episodesList[0] ?? null;
+  }, [episodesList, selectedEpisodeNumber, episode, selectedSeason]);
+
+  // Resolve download streams & subtitles for the selected season/episode
+  useEffect(() => {
+    if (!open || !item) return;
+    if (item.mediaType === 'anime' && episodesLoading && !activeEpisode) return;
 
     let cancelled = false;
     const controller = new AbortController();
@@ -81,25 +190,35 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
     setSubQuery('');
     setErrorReason(null);
 
-    const epNum = episode?.episodeNumber ?? 1;
-    const secNum = episode?.seasonNumber ?? seasonNumber;
+    const epNum =
+      item.mediaType === 'tv' || item.mediaType === 'anime'
+        ? (activeEpisode?.episodeNumber ?? selectedEpisodeNumber)
+        : 1;
+    const secNum = item.mediaType === 'tv' ? selectedSeason : 1;
+    const currentItem = hydratedItem ?? item;
 
     (async () => {
       try {
-        if (item.mediaType === 'anime') {
+        if (currentItem.mediaType === 'anime') {
           const [animeRes, subs] = await Promise.all([
-            episode
-              ? fetchAnimeEpisodeStream(episode, animeAudio, controller.signal)
+            activeEpisode
+              ? fetchAnimeEpisodeStream(activeEpisode, selectedAnimeAudio, controller.signal)
               : Promise.resolve({ sources: [], subtitles: [] }),
-            item.imdbId || item.tmdbId
-              ? fetchLiveSubtitles(item.imdbId || item.tmdbId, 'tv', secNum, epNum, controller.signal)
+            currentItem.imdbId || currentItem.tmdbId
+              ? fetchLiveSubtitles(
+                  currentItem.imdbId || currentItem.tmdbId,
+                  'tv',
+                  secNum,
+                  epNum,
+                  controller.signal,
+                )
               : Promise.resolve([]),
           ]);
           let rawSources = animeRes.sources.filter((s) => s.kind === 'hls' || s.kind === 'mp4');
           let fallbackError: string | null = null;
-          if (rawSources.length === 0 && item.tmdbId) {
+          if (rawSources.length === 0 && currentItem.tmdbId) {
             const tvRes = await fetchBackendMovieTvSources(
-              { ...item, mediaType: 'tv' },
+              { ...currentItem, mediaType: 'tv' },
               secNum,
               epNum,
               undefined,
@@ -124,13 +243,13 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             }
           }
         } else {
-          const hydratedItem = item.imdbId
-            ? item
-            : await fetchTmdbDetail(item).catch(() => item);
-          const tmdbId = hydratedItem.tmdbId ?? hydratedItem.id;
+          const detailItem = currentItem.imdbId
+            ? currentItem
+            : await fetchTmdbDetail(currentItem).catch(() => currentItem);
+          const tmdbId = detailItem.tmdbId ?? detailItem.id;
           const [directRes, liveSubs] = await Promise.all([
             fetchBackendMovieTvSources(
-              hydratedItem,
+              detailItem,
               secNum,
               epNum,
               undefined,
@@ -143,8 +262,8 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
               errorReason: (err as Error)?.message || 'Failed to reach streaming servers',
             })),
             fetchLiveSubtitles(
-              hydratedItem.imdbId || tmdbId,
-              hydratedItem.mediaType,
+              detailItem.imdbId || tmdbId,
+              detailItem.mediaType,
               secNum,
               epNum,
               controller.signal,
@@ -180,7 +299,17 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
       cancelled = true;
       controller.abort();
     };
-  }, [open, item, seasonNumber, episode, animeAudio, retryNonce]);
+  }, [
+    open,
+    item,
+    hydratedItem,
+    selectedSeason,
+    selectedEpisodeNumber,
+    activeEpisode,
+    selectedAnimeAudio,
+    episodesLoading,
+    retryNonce,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -202,13 +331,17 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
   if (!open || !item) return null;
 
+  const isEpisodic = item.mediaType === 'tv' || item.mediaType === 'anime';
+  const epNumForLabel = activeEpisode?.episodeNumber ?? selectedEpisodeNumber;
   const episodeBadge =
     item.mediaType === 'tv'
-      ? `S${episode?.seasonNumber ?? seasonNumber} E${episode?.episodeNumber ?? 1}${
-          episode?.title ? ` · ${episode.title}` : ''
+      ? `S${selectedSeason} E${epNumForLabel}${
+          activeEpisode?.title ? ` · ${activeEpisode.title}` : ''
         }`
-      : item.mediaType === 'anime' && episode
-        ? `Ep ${episode.episodeNumber}${episode.title ? ` · ${episode.title}` : ''} (${animeAudio.toUpperCase()})`
+      : item.mediaType === 'anime'
+        ? `Ep ${epNumForLabel}${
+            activeEpisode?.title ? ` · ${activeEpisode.title}` : ''
+          } (${selectedAnimeAudio.toUpperCase()})`
         : null;
 
   const baseFileName = sanitizeFilename(
@@ -247,7 +380,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-[440px] rounded-t-2xl sm:rounded-2xl bg-[#141414] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[85dvh]"
+        className="w-full sm:max-w-[460px] rounded-t-2xl sm:rounded-2xl bg-[#141414] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[85dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -320,6 +453,92 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                 <span>Change</span>
               </button>
             </div>
+          )}
+
+          {/* Season & Episode Selector for Series / Anime */}
+          {isEpisodic && (
+            <section className="rounded-xl bg-[#181818] border border-white/[0.08] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#8c8c8c]">
+                  {item.mediaType === 'tv' ? 'Select Season & Episode' : 'Select Episode'}
+                </p>
+                {item.mediaType === 'anime' && (
+                  <div className="inline-flex items-center rounded-lg bg-[#212121] p-0.5 border border-white/[0.06]">
+                    {(['sub', 'dub'] as const).map((aud) => (
+                      <button
+                        key={aud}
+                        type="button"
+                        onClick={() => setSelectedAnimeAudio(aud)}
+                        className={`h-6 px-2.5 rounded-md text-[10px] font-bold uppercase transition ${
+                          selectedAnimeAudio === aud
+                            ? 'bg-white text-[#0f0f0f]'
+                            : 'text-[#8c8c8c] hover:text-white'
+                        }`}
+                      >
+                        {aud}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className={`grid gap-2 ${
+                  item.mediaType === 'tv' ? 'grid-cols-[120px_1fr]' : 'grid-cols-1'
+                }`}
+              >
+                {item.mediaType === 'tv' && (
+                  <div className="relative">
+                    <select
+                      aria-label="Season"
+                      value={selectedSeason}
+                      onChange={(e) => {
+                        setSelectedSeason(Number(e.target.value));
+                        setSelectedEpisodeNumber(1);
+                      }}
+                      className="w-full h-9 appearance-none rounded-lg bg-[#212121] border border-white/10 pl-3 pr-8 text-xs font-semibold text-white focus:outline-none focus:border-white/30 cursor-pointer"
+                    >
+                      {seasonNumbers.map((s) => (
+                        <option key={s} value={s} className="bg-[#181818] text-white">
+                          Season {s}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#8c8c8c] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  </div>
+                )}
+
+                <div className="relative min-w-0">
+                  <select
+                    aria-label="Episode"
+                    value={selectedEpisodeNumber}
+                    disabled={episodesLoading && episodesList.length === 0}
+                    onChange={(e) => setSelectedEpisodeNumber(Number(e.target.value))}
+                    className="w-full h-9 appearance-none rounded-lg bg-[#212121] border border-white/10 pl-3 pr-8 text-xs font-semibold text-white focus:outline-none focus:border-white/30 cursor-pointer disabled:opacity-60 truncate"
+                  >
+                    {episodesList.length > 0 ? (
+                      episodesList.map((ep) => (
+                        <option
+                          key={`${ep.id}-${ep.episodeNumber}`}
+                          value={ep.episodeNumber}
+                          className="bg-[#181818] text-white"
+                        >
+                          E{ep.episodeNumber}
+                          {ep.title ? ` · ${ep.title}` : ''}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={selectedEpisodeNumber} className="bg-[#181818] text-white">
+                        {episodesLoading
+                          ? 'Loading episodes...'
+                          : `Episode ${selectedEpisodeNumber}`}
+                      </option>
+                    )}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-[#8c8c8c] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
+            </section>
           )}
 
           {loading ? (

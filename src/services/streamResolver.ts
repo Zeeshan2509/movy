@@ -10,15 +10,29 @@ const SUBTITLES_API_URL = 'https://subtitles.vidy.st';
 let cachedProxyOriginPromise: Promise<string> | null = null;
 
 export function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  if (typeof window === 'undefined') return false;
+  return (
+    '__TAURI_INTERNALS__' in window ||
+    '__TAURI__' in window ||
+    window.location.protocol === 'tauri:' ||
+    window.location.hostname === 'tauri.localhost'
+  );
 }
 
 export async function getStreamProxyOrigin(): Promise<string> {
   if (!isTauriRuntime()) return '';
   if (!cachedProxyOriginPromise) {
-    cachedProxyOriginPromise = import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke<string>('get_proxy_origin'))
-      .catch(() => '');
+    cachedProxyOriginPromise = (async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const first = await invoke<string>('get_proxy_origin');
+        if (first) return first;
+        await new Promise((r) => setTimeout(r, 120));
+        return (await invoke<string>('get_proxy_origin')) || '';
+      } catch {
+        return '';
+      }
+    })();
   }
   const origin = await cachedProxyOriginPromise;
   if (!origin) {
@@ -318,6 +332,15 @@ export async function fetchBackendMovieTvSources(
 
   try {
     const proxyOrigin = await getStreamProxyOrigin();
+    if (isTauriRuntime() && !proxyOrigin) {
+      return {
+        servers: [],
+        sources: [],
+        subtitles: [],
+        activeServerId: null,
+        errorReason: 'Local stream proxy is unavailable',
+      };
+    }
     const res = await fetch(`${proxyOrigin}/api/streams/resolve?${params.toString()}`, {
       signal: signal ?? AbortSignal.timeout(18000),
     });
@@ -333,6 +356,7 @@ export async function fetchBackendMovieTvSources(
 
     const data = await parseJsonResponse<{
       servers?: ResolvedBackendServer[];
+      subtitles?: SubtitleTrack[];
       error?: string;
     }>(res);
 
@@ -346,11 +370,18 @@ export async function fetchBackendMovieTvSources(
         })),
       }));
 
+    const subtitles = filterEnglishSubtitles(
+      (data.subtitles || []).map((sub) => ({
+        ...sub,
+        url: normalizeStreamUrl(sub.url, proxyOrigin),
+      })),
+    );
+
     if (servers.length === 0) {
       return {
         servers: [],
         sources: [],
-        subtitles: [],
+        subtitles,
         activeServerId: null,
         errorReason: data.error || 'No working stream returned by upstream nodes',
       };
@@ -363,7 +394,7 @@ export async function fetchBackendMovieTvSources(
     return {
       servers,
       sources: chosen.sources,
-      subtitles: [],
+      subtitles,
       activeServerId: chosen.id,
     };
   } catch (err) {
@@ -399,6 +430,9 @@ export async function fetchAnimeEpisodeStream(
 
   try {
     const proxyOrigin = await getStreamProxyOrigin();
+    if (isTauriRuntime() && !proxyOrigin) {
+      return { sources: [], subtitles: [] };
+    }
     const params = new URLSearchParams({
       serverIds: episode.animeServerIds,
       audio: audioType,
@@ -451,14 +485,16 @@ export async function fetchLiveSubtitles(
     }
     const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(4500) });
     if (!res.ok) return [];
-    const data = (await res.json()) as {
-      id?: string;
-      url?: string;
-      display?: string;
-      language?: string;
-      flagUrl?: string;
-      format?: string;
-    }[];
+    const data = await parseJsonResponse<
+      {
+        id?: string;
+        url?: string;
+        display?: string;
+        language?: string;
+        flagUrl?: string;
+        format?: string;
+      }[]
+    >(res);
     const mapped: SubtitleTrack[] = (data || [])
       .filter((d) => Boolean(d.url))
       .map((d, idx) => {

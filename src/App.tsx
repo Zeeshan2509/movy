@@ -30,6 +30,10 @@ import {
 } from '@/src/data/catalog';
 import { useLocalWatchlist } from '@/src/hooks/useLocalWatchlist';
 import {
+  useWatchProgress,
+  type WatchProgressRecord,
+} from '@/src/hooks/useWatchProgress';
+import {
   type AnimeSortKey,
   type BrowseSortKey,
   fetchAnimeCatalog,
@@ -99,6 +103,7 @@ interface PlaybackContext {
   seasonNumber?: number;
   episode?: MediaEpisode | null;
   animeAudio?: 'sub' | 'dub';
+  startTime?: number;
 }
 
 interface DownloadContext {
@@ -175,6 +180,12 @@ export default function App() {
     recordWatch,
     clearHistory,
   } = useLocalWatchlist();
+
+  const {
+    continueWatchingItems,
+    getItemProgress,
+    removeProgress,
+  } = useWatchProgress();
 
   // Keyboard shortcut Cmd/Ctrl+K for instant search
   useEffect(() => {
@@ -435,10 +446,19 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [playerContext, selectedDetailItem, activeGenre]);
 
-  const handleSelectTab = (tab: NavTab) => {
+  const handleSelectTab = (
+    tab: NavTab,
+    options?: { browseSort?: BrowseSortKey; animeSort?: AnimeSortKey },
+  ) => {
     setSelectedDetailItem(null);
     setActiveGenre(null);
-    if (tab !== activeTab) {
+    if (options?.browseSort) {
+      setBrowseGenreId(null);
+      setBrowseSort(options.browseSort);
+    } else if (options?.animeSort) {
+      setAnimeGenre(null);
+      setAnimeSort(options.animeSort);
+    } else if (tab !== activeTab) {
       setBrowseGenreId(null);
       setAnimeGenre(null);
       setBrowseSort('popular');
@@ -464,16 +484,66 @@ export default function App() {
   const handleStartPlay = (options: PlaybackContext) => {
     window.history.pushState({ view: 'player', id: options.item.id }, '');
     recordWatch(options.item);
+    if (options.startTime === undefined && !options.episode) {
+      const saved = getItemProgress(options.item);
+      if (saved && saved.currentTime > 3) {
+        setPlayerContext({
+          item: options.item,
+          seasonNumber: saved.seasonNumber ?? options.seasonNumber ?? 1,
+          episode:
+            options.item.mediaType === 'tv' || options.item.mediaType === 'anime'
+              ? {
+                  id: saved.episodeNumber ?? 1,
+                  episodeNumber: saved.episodeNumber ?? 1,
+                  seasonNumber: saved.seasonNumber ?? 1,
+                  title: saved.episodeTitle || `Episode ${saved.episodeNumber ?? 1}`,
+                }
+              : null,
+          animeAudio: saved.animeAudio ?? options.animeAudio ?? 'sub',
+          startTime: saved.currentTime,
+        });
+        return;
+      }
+    }
     setPlayerContext(options);
+  };
+
+  const handleResumeProgress = (record: WatchProgressRecord) => {
+    handleStartPlay({
+      item: record.item,
+      seasonNumber: record.seasonNumber ?? 1,
+      episode:
+        record.item.mediaType === 'tv' || record.item.mediaType === 'anime'
+          ? {
+              id: record.episodeNumber ?? 1,
+              episodeNumber: record.episodeNumber ?? 1,
+              seasonNumber: record.seasonNumber ?? 1,
+              title: record.episodeTitle || `Episode ${record.episodeNumber ?? 1}`,
+            }
+          : null,
+      animeAudio: record.animeAudio ?? 'sub',
+      startTime: record.currentTime,
+    });
   };
 
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setShowScrollTop(window.scrollY > 600);
-    onScroll();
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      const next = window.scrollY > 600;
+      setShowScrollTop((prev) => (prev === next ? prev : next));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+    sync();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', onScroll);
+    };
   }, []);
 
   const isHeroPage = Boolean(selectedDetailItem) || (!activeGenre && activeTab === 'home');
@@ -559,6 +629,7 @@ export default function App() {
                       key={`${item.mediaType}-${item.id}`}
                       item={item}
                       fluid
+                      progressRecord={getItemProgress(item)}
                       onSelect={handleOpenDetail}
                     />
                   ))}
@@ -641,6 +712,7 @@ export default function App() {
                       key={`${item.mediaType}-${item.id}`}
                       item={item}
                       fluid
+                      progressRecord={getItemProgress(item)}
                       onSelect={handleOpenDetail}
                     />
                   ))}
@@ -682,6 +754,7 @@ export default function App() {
                       key={`hist-${item.mediaType}-${item.id}`}
                       item={item}
                       fluid
+                      progressRecord={getItemProgress(item)}
                       onSelect={handleOpenDetail}
                     />
                   ))}
@@ -813,6 +886,7 @@ export default function App() {
                       item={item}
                       fluid
                       showEpisodeMeta={activeTab === 'tv'}
+                      progressRecord={getItemProgress(item)}
                       onSelect={handleOpenDetail}
                     />
                   ))}
@@ -850,11 +924,29 @@ export default function App() {
               paused={Boolean(playerContext || searchOpen || downloadContext)}
             />
 
+            {continueWatchingItems.length > 0 && (
+              <HorizontalRail
+                title="Continue Watching"
+                ariaLabel="Continue watching"
+              >
+                {continueWatchingItems.map((record) => (
+                  <MediaCard
+                    key={`cw-${record.key}`}
+                    item={record.item}
+                    progressRecord={record}
+                    resumeMode
+                    onRemoveProgress={removeProgress}
+                    onSelect={() => handleResumeProgress(record)}
+                  />
+                ))}
+              </HorizontalRail>
+            )}
+
             <Top10Showcase items={top10Items} onSelect={handleOpenDetail} />
 
             <HorizontalRail
               title="Current & Upcoming TV Shows"
-              onAction={() => handleSelectTab('tv')}
+              onAction={() => handleSelectTab('tv', { browseSort: 'now_playing' })}
               ariaLabel="Current and upcoming TV shows"
             >
               {upcomingTvItems.map((item) => (
@@ -862,6 +954,7 @@ export default function App() {
                   key={`upcoming-${item.id}`}
                   item={item}
                   showEpisodeMeta
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -876,6 +969,7 @@ export default function App() {
                 <MediaCard
                   key={`popm-${item.id}`}
                   item={item}
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -890,6 +984,7 @@ export default function App() {
                 <MediaCard
                   key={`pops-${item.id}`}
                   item={item}
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -934,6 +1029,7 @@ export default function App() {
                 <MediaCard
                   key={`prov-${activeProviderId}-${item.id}`}
                   item={item}
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -948,6 +1044,7 @@ export default function App() {
                 <MediaCard
                   key={`anime-${item.id}`}
                   item={item}
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -955,12 +1052,14 @@ export default function App() {
 
             <HorizontalRail
               title="Top Rated Movies"
+              onAction={() => handleSelectTab('movie', { browseSort: 'top_rated' })}
               ariaLabel="Top rated movies"
             >
               {topRatedMovies.map((item) => (
                 <MediaCard
                   key={`trm-${item.id}`}
                   item={item}
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -968,12 +1067,14 @@ export default function App() {
 
             <HorizontalRail
               title="Top Rated Series"
+              onAction={() => handleSelectTab('tv', { browseSort: 'top_rated' })}
               ariaLabel="Top rated series"
             >
               {topRatedShows.map((item) => (
                 <MediaCard
                   key={`trs-${item.id}`}
                   item={item}
+                  progressRecord={getItemProgress(item)}
                   onSelect={handleOpenDetail}
                 />
               ))}
@@ -989,7 +1090,8 @@ export default function App() {
                   key={genre.id}
                   type="button"
                   onClick={() => handleSelectGenre(genre)}
-                  className="group relative shrink-0 aspect-[16/9] w-[220px] md:w-[248px] xl:w-[268px] rounded-[10px] overflow-hidden bg-[#212121] border border-white/[0.06] hover:border-white/[0.22] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-[0.98] transition-[border-color,transform] duration-200"
+                  style={{ backgroundColor: genre.accent }}
+                  className="group relative shrink-0 aspect-[16/9] w-[220px] md:w-[248px] xl:w-[268px] rounded-[10px] overflow-hidden border border-white/[0.06] hover:border-white/[0.22] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-[0.98] transition-[border-color,transform] duration-200"
                 >
                   {genre.backdropUrl && (
                     <img
@@ -998,7 +1100,10 @@ export default function App() {
                       loading="lazy"
                       referrerPolicy="no-referrer"
                       aria-hidden="true"
-                      className="h-full w-full object-cover object-[50%_30%] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      className="absolute inset-0 h-full w-full object-cover object-[50%_30%] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
                     />
                   )}
                   <span
@@ -1009,7 +1114,7 @@ export default function App() {
                     }}
                     aria-hidden="true"
                   />
-                  <span className="relative z-10 flex items-end h-full w-full p-4">
+                  <span className="absolute inset-0 z-10 flex items-end p-4">
                     <span className="font-display text-[17px] font-bold text-white leading-tight tracking-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
                       {genre.label}
                     </span>
@@ -1029,7 +1134,7 @@ export default function App() {
               This site does not store any files on its server. All contents are provided by
               non-affiliated third parties.
             </p>
-            <p className="shrink-0 tabular-nums">© 2026 Movy</p>
+            <p className="shrink-0 tabular-nums">© 2026 ShaniFlix</p>
           </div>
         </div>
       </footer>
@@ -1070,6 +1175,7 @@ export default function App() {
             initialSeason={playerContext.seasonNumber}
             initialEpisode={playerContext.episode}
             initialAnimeAudio={playerContext.animeAudio}
+            initialTime={playerContext.startTime}
             inWatchlist={isInWatchlist(playerContext.item.id)}
             onToggleWatchlist={toggleWatchlist}
             onOpenDownload={(ctx) => setDownloadContext(ctx)}

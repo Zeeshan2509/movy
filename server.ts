@@ -13,6 +13,11 @@ const BROWSER_UA =
 
 const MEGAPLAY_ENC_KEY = 'i?LMTAx0Q6,:}50U';
 const MEGAPLAY_ENC_IV = "W0;27ToaUpl_P%'c";
+const VIDROCK_AES_KEY = Buffer.from(
+  '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f',
+  'hex',
+);
+const VIDORA_PLAYER_KEY = '3a67e8866ae1d2bb9e81fe7f73315a56eb3bdf5e3e755c7554c8be6910aa6b13';
 
 interface BuzzServerEntry {
   ref: string;
@@ -52,6 +57,17 @@ export interface ResolvedBackendServer {
     serverTag: string;
     flagCode: string;
   }[];
+  _rawStreamUrl?: string;
+}
+
+interface BackendSubtitleTrack {
+  id: string;
+  language: string;
+  langCode: string;
+  url: string;
+  type: 'vtt' | 'srt';
+  flagUrl?: string;
+  server: 'stream' | 'opensubtitles';
 }
 
 function isAllowedHttpUrl(raw: string): boolean {
@@ -174,6 +190,8 @@ async function resolveFromBuzzHost(
     signal: AbortSignal.timeout(7000),
   });
   if (!htmlRes.ok) return [];
+  const rawSetCookie = htmlRes.headers.get('set-cookie') || '';
+  const cookiePair = rawSetCookie ? rawSetCookie.split(';')[0] : '';
   const html = await htmlRes.text();
 
   const qRaw = extractBalancedJsonObject(html, /(?:var|let|const|window\.)\s*Q\s*=\s*\{/);
@@ -205,6 +223,8 @@ async function resolveFromBuzzHost(
         headers: {
           'User-Agent': BROWSER_UA,
           Referer: embedUrl,
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(cookiePair ? { Cookie: cookiePair } : {}),
         },
         signal: AbortSignal.timeout(6500),
       });
@@ -243,6 +263,8 @@ async function resolveFromBuzzHost(
           headers: {
             'User-Agent': BROWSER_UA,
             Referer: embedUrl,
+            'X-Requested-With': 'XMLHttpRequest',
+            ...(cookiePair ? { Cookie: cookiePair } : {}),
           },
           signal: AbortSignal.timeout(6000),
         });
@@ -256,7 +278,7 @@ async function resolveFromBuzzHost(
           absStreamUrl.includes('.m3u8') ||
           absStreamUrl.includes('/_stream');
 
-        // Verify the stream endpoint responds with valid #EXTM3U (for HLS) or HTTP 200
+        // Verify the stream endpoint responds with valid #EXTM3U (for HLS)
         if (isHls) {
           const checkRes = await fetch(absStreamUrl, {
             headers: {
@@ -282,6 +304,7 @@ async function resolveFromBuzzHost(
           tag,
           note: meta.note,
           flagCode: srv.flag || meta.flagCode,
+          _rawStreamUrl: absStreamUrl,
           sources: [
             {
               id: `${tag}-auto`,
@@ -303,6 +326,278 @@ async function resolveFromBuzzHost(
   );
 
   return resolved.filter((s): s is ResolvedBackendServer => s !== null);
+}
+
+function decryptVidrockUrl(enc: string): string | null {
+  try {
+    let b64 = enc.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length < 28) return null;
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(buf.length - 16);
+    const ct = buf.subarray(12, buf.length - 16);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', VIDROCK_AES_KEY, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function normalizeFlagCode(rawFlag: string | undefined, language: string): string {
+  const f = (rawFlag || '').trim().toLowerCase();
+  if (f === 'ind' || f === 'in') return 'in';
+  if (f === 'default' || !f) {
+    const low = language.toLowerCase();
+    if (low.includes('hindi') || low.includes('indian')) return 'in';
+    if (low.includes('french')) return 'fr';
+    if (low.includes('german')) return 'de';
+    if (low.includes('spanish') || low.includes('latino')) return 'mx';
+    return 'us';
+  }
+  return f.slice(0, 2);
+}
+
+async function resolveFromVidrock(
+  mediaType: 'movie' | 'tv',
+  lookupId: string,
+  season: number,
+  episode: number,
+): Promise<ResolvedBackendServer[]> {
+  if (!lookupId) return [];
+  const apiUrl =
+    mediaType === 'tv'
+      ? `https://vidrock.net/api/tv/${encodeURIComponent(lookupId)}/${season}/${episode}`
+      : `https://vidrock.net/api/movie/${encodeURIComponent(lookupId)}`;
+  const referer = 'https://vidrock.net/';
+
+  try {
+    const res = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Referer: referer,
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as Record<
+      string,
+      { url?: string; language?: string; flag?: string; type?: string }
+    >;
+
+    const entries = Object.entries(data || {}).filter(([, val]) => Boolean(val?.url));
+    if (entries.length === 0) return [];
+
+    const resolved = await Promise.all(
+      entries.map(async ([serverName, entry], idx): Promise<ResolvedBackendServer | null> => {
+        if (!entry?.url) return null;
+        const rawUrl = decryptVidrockUrl(entry.url);
+        if (!rawUrl || !isAllowedHttpUrl(rawUrl)) return null;
+
+        const isHls =
+          entry.type === 'hls' || rawUrl.includes('.m3u8') || rawUrl.includes('/hls');
+        try {
+          if (isHls) {
+            const checkRes = await fetch(rawUrl, {
+              headers: {
+                'User-Agent': BROWSER_UA,
+                Referer: referer,
+                Origin: 'https://vidrock.net',
+              },
+              signal: AbortSignal.timeout(5500),
+            });
+            if (!checkRes.ok) return null;
+            const body = await checkRes.text();
+            if (!body.includes('#EXTM3U')) return null;
+          } else {
+            const checkRes = await fetch(rawUrl, {
+              headers: {
+                'User-Agent': BROWSER_UA,
+                Referer: referer,
+                Range: 'bytes=0-0',
+              },
+              signal: AbortSignal.timeout(4500),
+            });
+            if (!checkRes.ok && checkRes.status !== 206) return null;
+          }
+        } catch {
+          return null;
+        }
+
+        const lang = (entry.language || '').trim();
+        const note = lang
+          ? lang.toLowerCase().includes('audio')
+            ? lang
+            : `${lang} audio`
+          : 'Original audio';
+        const flagCode = normalizeFlagCode(entry.flag, lang);
+        const tag = `vidrock-${serverName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${idx}`;
+        const proxiedUrl = isHls
+          ? buildHlsProxyUrl(rawUrl, referer)
+          : buildSegProxyUrl(rawUrl, referer);
+
+        return {
+          id: tag,
+          name: serverName,
+          tag,
+          note,
+          flagCode,
+          _rawStreamUrl: rawUrl,
+          sources: [
+            {
+              id: `${tag}-auto`,
+              label: `${serverName} · Auto`,
+              quality: 'Auto',
+              kind: isHls ? 'hls' : 'mp4',
+              url: proxiedUrl,
+              note,
+              serverName,
+              serverTag: tag,
+              flagCode,
+            },
+          ],
+        };
+      }),
+    );
+
+    return resolved.filter((s): s is ResolvedBackendServer => s !== null);
+  } catch {
+    return [];
+  }
+}
+
+async function resolveFromVidora(
+  mediaType: 'movie' | 'tv',
+  lookupId: string,
+  season: number,
+  episode: number,
+): Promise<ResolvedBackendServer[]> {
+  if (!lookupId) return [];
+  const apiUrl =
+    mediaType === 'tv'
+      ? `https://moviesapi.to/api/vidora/v1/tv/${encodeURIComponent(lookupId)}/${season}/${episode}`
+      : `https://moviesapi.to/api/vidora/v1/movie/${encodeURIComponent(lookupId)}`;
+  const referer = 'https://moviesapi.to/';
+
+  try {
+    const res = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'x-player-key': VIDORA_PLAYER_KEY,
+        Referer: referer,
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      result?: boolean;
+      sources?: { file_code?: string; url?: string; source?: string }[];
+    };
+    if (!data?.result || !data.sources?.length) return [];
+
+    const resolved = await Promise.all(
+      data.sources.map(async (src, idx): Promise<ResolvedBackendServer | null> => {
+        if (!src?.url || !isAllowedHttpUrl(src.url)) return null;
+        const isHls = src.url.includes('.m3u8') || !src.url.includes('.mp4');
+        try {
+          if (isHls) {
+            const checkRes = await fetch(src.url, {
+              headers: {
+                'User-Agent': BROWSER_UA,
+                Referer: referer,
+              },
+              signal: AbortSignal.timeout(5500),
+            });
+            if (!checkRes.ok) return null;
+            const body = await checkRes.text();
+            if (!body.includes('#EXTM3U')) return null;
+          }
+        } catch {
+          return null;
+        }
+
+        const serverName = idx === 0 ? 'Vidora' : `Vidora ${idx + 1}`;
+        const tag = `vidora-${idx}`;
+        const proxiedUrl = isHls
+          ? buildHlsProxyUrl(src.url, referer)
+          : buildSegProxyUrl(src.url, referer);
+
+        return {
+          id: tag,
+          name: serverName,
+          tag,
+          note: 'English audio',
+          flagCode: 'us',
+          _rawStreamUrl: src.url,
+          sources: [
+            {
+              id: `${tag}-auto`,
+              label: `${serverName} · Auto`,
+              quality: 'Auto',
+              kind: isHls ? 'hls' : 'mp4',
+              url: proxiedUrl,
+              note: 'English audio',
+              serverName,
+              serverTag: tag,
+              flagCode: 'us',
+            },
+          ],
+        };
+      }),
+    );
+
+    return resolved.filter((s): s is ResolvedBackendServer => s !== null);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchVidoraSubtitles(
+  mediaType: 'movie' | 'tv',
+  lookupId: string,
+  season: number,
+  episode: number,
+): Promise<BackendSubtitleTrack[]> {
+  if (!lookupId) return [];
+  const subUrl =
+    mediaType === 'tv'
+      ? `https://moviesapi.to/api/vidora/v1/subtitles/tv/${encodeURIComponent(lookupId)}/${season}/${episode}`
+      : `https://moviesapi.to/api/vidora/v1/subtitles/movie/${encodeURIComponent(lookupId)}`;
+  try {
+    const res = await fetch(subUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'x-player-key': VIDORA_PLAYER_KEY,
+        Referer: 'https://moviesapi.to/',
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      result?: boolean;
+      tracks?: { language?: string; languageName?: string; label?: string; src?: string }[];
+    };
+    const tracks: BackendSubtitleTrack[] = [];
+    for (const tr of data.tracks || []) {
+      if (!tr.src) continue;
+      const code = (tr.language || '').trim().toLowerCase();
+      const label = (tr.label || tr.languageName || '').trim();
+      if (code !== 'en' && code !== 'eng' && !label.toLowerCase().includes('english')) continue;
+      const absUrl = new URL(tr.src, 'https://moviesapi.to/api/vidora/').toString();
+      tracks.push({
+        id: `vidora-sub-${tracks.length}`,
+        language: label || 'English',
+        langCode: 'en',
+        url: buildSegProxyUrl(absUrl, 'https://moviesapi.to/'),
+        type: absUrl.toLowerCase().includes('.vtt') ? 'vtt' : 'srt',
+        server: 'stream',
+      });
+    }
+    return tracks;
+  } catch {
+    return [];
+  }
 }
 
 function decryptMegaplayEnc(enc: string): { file?: string } {
@@ -395,18 +690,43 @@ async function startServer() {
       }
 
       const idCandidates = [tmdbId, imdbId].filter(Boolean);
-      let servers: ResolvedBackendServer[] = [];
+      const primaryId = idCandidates[0];
 
-      for (const lookupId of idCandidates) {
-        servers = await resolveFromBuzzHost('https://vidsrc.buzz', type, lookupId, season, episode);
-        if (servers.length > 0) break;
+      const tryHostWithCandidates = async (
+        fn: (id: string) => Promise<ResolvedBackendServer[]>,
+      ): Promise<ResolvedBackendServer[]> => {
+        for (const lookupId of idCandidates) {
+          const list = await fn(lookupId);
+          if (list.length > 0) return list;
+        }
+        return [];
+      };
+
+      const [buzzSettled, videmSettled, vidrockSettled, vidoraSettled, vidoraSubsSettled] =
+        await Promise.allSettled([
+          tryHostWithCandidates((id) => resolveFromBuzzHost('https://vidsrc.buzz', type, id, season, episode)),
+          tryHostWithCandidates((id) => resolveFromBuzzHost('https://videm.buzz', type, id, season, episode)),
+          tryHostWithCandidates((id) => resolveFromVidrock(type, id, season, episode)),
+          tryHostWithCandidates((id) => resolveFromVidora(type, id, season, episode)),
+          fetchVidoraSubtitles(type, primaryId, season, episode),
+        ]);
+
+      const rawServers: ResolvedBackendServer[] = [];
+      for (const res of [buzzSettled, videmSettled, vidrockSettled, vidoraSettled]) {
+        if (res.status === 'fulfilled' && res.value.length > 0) {
+          rawServers.push(...res.value);
+        }
       }
 
-      if (servers.length === 0) {
-        for (const lookupId of idCandidates) {
-          servers = await resolveFromBuzzHost('https://videm.buzz', type, lookupId, season, episode);
-          if (servers.length > 0) break;
-        }
+      // Deduplicate servers with identical upstream URLs
+      const seenStreamUrls = new Set<string>();
+      const servers: ResolvedBackendServer[] = [];
+      for (const srv of rawServers) {
+        const rawUrl = srv._rawStreamUrl || srv.sources[0]?.url || srv.id;
+        if (seenStreamUrls.has(rawUrl)) continue;
+        seenStreamUrls.add(rawUrl);
+        const { _rawStreamUrl: _unused, ...cleanSrv } = srv;
+        servers.push(cleanSrv);
       }
 
       // Prioritize English first, then Original/untagged, then dubbed languages.
@@ -427,11 +747,15 @@ async function startServer() {
         return aHls - bHls;
       });
 
-      res.json({ servers });
+      const subtitles =
+        vidoraSubsSettled.status === 'fulfilled' ? vidoraSubsSettled.value : [];
+
+      res.json({ servers, subtitles });
     } catch (err) {
       res.status(500).json({
         error: (err as Error)?.message || 'Failed to resolve stream',
         servers: [],
+        subtitles: [],
       });
     }
   });
@@ -487,7 +811,7 @@ async function startServer() {
       }[] = [];
 
       const settled = await Promise.all(
-        candidates.slice(0, 4).map(async (entry, i) => {
+        candidates.slice(0, 8).map(async (entry, i) => {
           if (!entry.link_id) return null;
           try {
             const stRes = await fetch(
@@ -761,7 +1085,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Moviesx server listening on http://0.0.0.0:${port}`);
+    console.log(`ShaniFlix server listening on http://0.0.0.0:${port}`);
   });
 }
 

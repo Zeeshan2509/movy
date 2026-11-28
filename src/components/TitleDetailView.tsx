@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { HorizontalRail } from '@/src/components/HorizontalRail';
 import { MediaCard } from '@/src/components/MediaCard';
+import { formatResumeClock, useWatchProgress } from '@/src/hooks/useWatchProgress';
 import {
   fetchAnimeDetailAndEpisodes,
   fetchTmdbDetail,
@@ -38,6 +39,7 @@ interface TitleDetailViewProps {
     seasonNumber?: number;
     episode?: MediaEpisode | null;
     animeAudio?: 'sub' | 'dub';
+    startTime?: number;
   }) => void;
   onOpenDownload: (options: {
     item: MediaItem;
@@ -91,6 +93,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
   onToggleWatchlist,
 }) => {
   const pillGroupId = useId();
+  const { getItemProgress } = useWatchProgress();
   const [detail, setDetail] = useState<MediaItem>(item);
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [seasonDropdownOpen, setSeasonDropdownOpen] = useState(false);
@@ -319,6 +322,42 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
       : null;
 
   const firstEpisode = episodes[0] ?? null;
+  const savedProgress = getItemProgress(detail);
+
+  const handlePrimaryPlay = () => {
+    if (savedProgress && savedProgress.currentTime > 3) {
+      const targetSeason = savedProgress.seasonNumber ?? selectedSeason;
+      const targetEpNum = savedProgress.episodeNumber ?? 1;
+      const matchedEp =
+        detail.mediaType === 'movie'
+          ? null
+          : episodes.find(
+              (ep) =>
+                ep.episodeNumber === targetEpNum &&
+                (ep.seasonNumber ?? targetSeason) === targetSeason,
+            ) ?? {
+              id: targetEpNum,
+              episodeNumber: targetEpNum,
+              seasonNumber: targetSeason,
+              title: savedProgress.episodeTitle || `Episode ${targetEpNum}`,
+            };
+      onPlay({
+        item: detail,
+        seasonNumber: targetSeason,
+        episode: matchedEp,
+        animeAudio: savedProgress.animeAudio ?? animeAudio,
+        startTime: savedProgress.currentTime,
+      });
+      return;
+    }
+
+    onPlay({
+      item: detail,
+      seasonNumber: selectedSeason,
+      episode: firstEpisode,
+      animeAudio,
+    });
+  };
 
   const handleCloseEpisodeSearch = () => {
     setEpSearchOpen(false);
@@ -433,21 +472,20 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
               <div className="mt-6 flex flex-wrap items-center gap-2.5 md:gap-3">
                 <button
                   type="button"
-                  onClick={() =>
-                    onPlay({
-                      item: detail,
-                      seasonNumber: selectedSeason,
-                      episode: firstEpisode,
-                      animeAudio,
-                    })
-                  }
+                  onClick={handlePrimaryPlay}
                   className="mv-btn mv-btn--primary"
                 >
                   <Play className="w-5 h-5 fill-current" />
                   <span>
-                    {detail.mediaType === 'tv' || detail.mediaType === 'anime'
-                      ? 'Play S1 E1'
-                      : 'Play'}
+                    {savedProgress && savedProgress.currentTime > 3
+                      ? detail.mediaType === 'tv'
+                        ? `Resume S${savedProgress.seasonNumber ?? 1} E${savedProgress.episodeNumber ?? 1} · ${formatResumeClock(savedProgress.currentTime)}`
+                        : detail.mediaType === 'anime'
+                          ? `Resume E${savedProgress.episodeNumber ?? 1} · ${formatResumeClock(savedProgress.currentTime)}`
+                          : `Resume · ${formatResumeClock(savedProgress.currentTime)}`
+                      : detail.mediaType === 'tv' || detail.mediaType === 'anime'
+                        ? 'Play S1 E1'
+                        : 'Play'}
                   </span>
                 </button>
 
@@ -1092,7 +1130,12 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
           <div className="-mx-4 md:-mx-8 xl:-mx-12">
             <HorizontalRail title="More like this" ariaLabel="More titles like this">
               {recommendations.map((rec) => (
-                <MediaCard key={`${rec.mediaType}-${rec.id}`} item={rec} onSelect={onSelectTitle} />
+                <MediaCard
+                  key={`${rec.mediaType}-${rec.id}`}
+                  item={rec}
+                  progressRecord={getItemProgress(rec)}
+                  onSelect={onSelectTitle}
+                />
               ))}
             </HorizontalRail>
           </div>

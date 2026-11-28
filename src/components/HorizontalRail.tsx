@@ -127,12 +127,65 @@ export const HorizontalRail: React.FC<HorizontalRailProps> = ({
 
     const onDragStart = (e: DragEvent) => e.preventDefault();
 
+    // Break Chromium horizontal wheel-latch so Up/Down page scrolling always works even during Left/Right rail scrolling
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return;
+      const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? window.innerHeight : 1;
+      const rawDx = e.shiftKey && Math.abs(e.deltaX) < 1 ? e.deltaY : e.deltaX;
+      const rawDy = e.shiftKey ? 0 : e.deltaY;
+      const dx = rawDx * scale;
+      const dy = rawDy * scale;
+
+      if (Math.abs(dy) > 0) {
+        cancelInertia();
+        clearDragging();
+
+        if (Math.abs(dx) > 0) {
+          const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+          el.scrollLeft = Math.max(0, Math.min(maxLeft, el.scrollLeft + dx));
+        }
+
+        let node: HTMLElement | null = el.parentElement;
+        let scrolledParent = false;
+        while (node && node !== document.body && node !== document.documentElement) {
+          const cs = getComputedStyle(node);
+          if (
+            (cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
+            node.scrollHeight > node.clientHeight + 1
+          ) {
+            const nextTop = Math.max(
+              0,
+              Math.min(node.scrollHeight - node.clientHeight, node.scrollTop + dy),
+            );
+            if (nextTop !== node.scrollTop) {
+              node.scrollTop = nextTop;
+              scrolledParent = true;
+              break;
+            }
+          }
+          node = node.parentElement;
+        }
+        if (!scrolledParent) {
+          const se = document.scrollingElement || document.documentElement;
+          const maxTop = Math.max(0, se.scrollHeight - window.innerHeight);
+          const nextTop = Math.max(0, Math.min(maxTop, window.scrollY + dy));
+          window.scrollTo({ top: nextTop, behavior: 'auto' });
+        }
+        e.preventDefault();
+      } else if (e.shiftKey && Math.abs(dx) > 0) {
+        const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        el.scrollLeft = Math.max(0, Math.min(maxLeft, el.scrollLeft + dx));
+        e.preventDefault();
+      }
+    };
+
     el.addEventListener('pointerdown', onPointerDown);
     el.addEventListener('pointermove', onPointerMove);
     el.addEventListener('pointerup', onPointerEnd);
     el.addEventListener('pointercancel', onPointerEnd);
     el.addEventListener('click', onClickCapture, true);
     el.addEventListener('dragstart', onDragStart);
+    el.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
       cancelInertia();
@@ -142,6 +195,7 @@ export const HorizontalRail: React.FC<HorizontalRailProps> = ({
       el.removeEventListener('pointercancel', onPointerEnd);
       el.removeEventListener('click', onClickCapture, true);
       el.removeEventListener('dragstart', onDragStart);
+      el.removeEventListener('wheel', onWheel);
     };
   }, []);
 
@@ -226,7 +280,7 @@ export const HorizontalRail: React.FC<HorizontalRailProps> = ({
   return (
     <section
       aria-label={ariaLabel}
-      className={insideContainer ? 'relative' : 'relative layout-container'}
+      className={insideContainer ? 'relative' : 'relative layout-container mv-rail-section'}
     >
       {(Boolean(title) || Boolean(headerExtra)) && (
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 md:gap-6 mb-3 md:mb-4">

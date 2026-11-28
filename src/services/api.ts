@@ -92,7 +92,12 @@ async function fetchJsonCached<T>(url: string, signal?: AbortSignal): Promise<T>
     if (!res.ok) {
       throw new Error(`Request failed (${res.status}) for ${url}`);
     }
-    const json = (await res.json()) as T;
+    const ct = res.headers.get('content-type') || '';
+    const text = await res.text();
+    if (ct.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text)) {
+      throw new Error(`Unexpected HTML response from ${url}`);
+    }
+    const json = JSON.parse(text) as T;
     responseCache.set(url, { data: json, expiresAt: Date.now() + CACHE_TTL_MS });
     return json;
   })();
@@ -172,6 +177,18 @@ interface RawTmdbItem {
   external_ids?: {
     imdb_id?: string | null;
   };
+  release_dates?: {
+    results?: {
+      iso_3166_1?: string;
+      release_dates?: { certification?: string }[];
+    }[];
+  };
+  content_ratings?: {
+    results?: {
+      iso_3166_1?: string;
+      rating?: string;
+    }[];
+  };
 }
 
 interface RawTmdbListResponse {
@@ -244,6 +261,20 @@ export function mapTmdbToMediaItem(
     .slice(0, 8)
     .map((r) => mapTmdbToMediaItem(r, mediaType));
 
+  let realCert: string | null = null;
+  if (mediaType === 'movie' && raw.release_dates?.results) {
+    const us =
+      raw.release_dates.results.find((r) => r.iso_3166_1 === 'US') ||
+      raw.release_dates.results[0];
+    const found = us?.release_dates?.find((rd) => Boolean(rd.certification?.trim()));
+    if (found?.certification?.trim()) realCert = found.certification.trim();
+  } else if (mediaType !== 'movie' && raw.content_ratings?.results) {
+    const us =
+      raw.content_ratings.results.find((r) => r.iso_3166_1 === 'US') ||
+      raw.content_ratings.results[0];
+    if (us?.rating?.trim()) realCert = us.rating.trim();
+  }
+
   return {
     id: raw.id,
     tmdbId: raw.id,
@@ -264,7 +295,7 @@ export function mapTmdbToMediaItem(
     releaseDate,
     genreIds,
     genres: genres.length > 0 ? genres : [mediaType === 'movie' ? 'Movie' : 'Series'],
-    certification: mediaType === 'movie' ? 'PG-13' : 'TV-14',
+    certification: realCert || (mediaType === 'movie' ? 'PG-13' : 'TV-14'),
     runtime: raw.runtime ?? null,
     seasons: raw.number_of_seasons ?? null,
     seasonNumbers,
@@ -310,7 +341,7 @@ export async function fetchHeroBillboardItems(): Promise<MediaItem[]> {
       try {
         const type = item.mediaType === 'movie' ? 'movie' : 'tv';
         const detail = await fetchJsonCached<RawTmdbItem>(
-          `${TMDB_BASE}/${type}/${item.id}?append_to_response=images,videos&include_image_language=en,null`,
+          `${TMDB_BASE}/${type}/${item.id}?append_to_response=images,videos,release_dates,content_ratings&include_image_language=en,null`,
         );
         return mapTmdbToMediaItem(detail, item.mediaType, true);
       } catch {
@@ -528,7 +559,7 @@ export async function fetchTmdbDetail(item: MediaItem): Promise<MediaItem> {
   const type = item.mediaType === 'movie' ? 'movie' : 'tv';
   const id = item.tmdbId ?? item.id;
   const detail = await fetchJsonCached<RawTmdbItem>(
-    `${TMDB_BASE}/${type}/${id}?append_to_response=credits,videos,recommendations,images,external_ids&include_image_language=en,null`,
+    `${TMDB_BASE}/${type}/${id}?append_to_response=credits,videos,recommendations,images,external_ids,release_dates,content_ratings&include_image_language=en,null`,
   );
   return mapTmdbToMediaItem(detail, item.mediaType, true);
 }
@@ -631,7 +662,7 @@ function mapAnimeFilterItem(raw: RawAnimeFilterItem): MediaItem {
     mediaType: 'anime',
     posterUrl: raw.poster || '',
     backdropUrl: raw.poster || '',
-    description: `${raw.title} — Stream Japanese anime in HD with Sub & Dub episodes on Moviesx.`,
+    description: `${raw.title} — Stream Japanese anime in HD with Sub & Dub episodes on ShaniFlix.`,
     rating: parseAnimeRating(raw.rating),
     year,
     releaseDate: String(year),
