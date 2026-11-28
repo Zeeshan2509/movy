@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownNarrowWide,
   ArrowDownWideNarrow,
+  ArrowLeft,
   Bookmark,
   Check,
   ChevronDown,
@@ -20,7 +21,11 @@ import {
 } from 'lucide-react';
 import { HorizontalRail } from '@/src/components/HorizontalRail';
 import { MediaCard } from '@/src/components/MediaCard';
-import { formatResumeClock, useWatchProgress } from '@/src/hooks/useWatchProgress';
+import {
+  formatResumeClock,
+  readEpisodeSavedTime,
+  useWatchProgress,
+} from '@/src/hooks/useWatchProgress';
 import {
   fetchAnimeDetailAndEpisodes,
   fetchTmdbDetail,
@@ -403,6 +408,15 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
         <div className="relative z-[5] w-full pb-12 md:pb-16 pt-36 md:pt-44">
           <div className="layout-container">
             <div className="max-w-[640px]">
+              <button
+                type="button"
+                onClick={onBack}
+                className="mb-4 inline-flex items-center gap-1.5 text-xs font-semibold text-white/75 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+
               {detail.logoUrl && !logoFailed ? (
                 <div className="w-[min(340px,74vw)] md:w-[min(440px,38vw)] h-[72px] md:h-[96px] mb-4">
                   <img
@@ -764,6 +778,17 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                       ? ep.rating
                       : null;
                   const cardImg = ep.stillUrlLarge || ep.stillUrl || detail.backdropUrl || '';
+                  const savedEpSec = readEpisodeSavedTime(
+                    detail,
+                    ep.seasonNumber ?? selectedSeason,
+                    ep.episodeNumber,
+                  );
+                  const epProgressPct =
+                    savedEpSec > 3
+                      ? ep.runtime && ep.runtime > 0
+                        ? Math.max(6, Math.min(100, Math.round((savedEpSec / (ep.runtime * 60)) * 100)))
+                        : 14
+                      : 0;
 
                   return (
                     <div
@@ -821,6 +846,17 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                               </p>
                             )}
                           </div>
+                          {epProgressPct > 0 && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-white/20"
+                            >
+                              <div
+                                className="h-full bg-[#e50914]"
+                                style={{ width: `${epProgressPct}%` }}
+                              />
+                            </div>
+                          )}
                         </button>
 
                         <button
@@ -870,6 +906,17 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                           ? ep.rating
                           : null;
                       const thumbSrc = ep.stillUrl || detail.backdropUrl || '';
+                      const savedEpSec = readEpisodeSavedTime(
+                        detail,
+                        ep.seasonNumber ?? selectedSeason,
+                        ep.episodeNumber,
+                      );
+                      const epProgressPct =
+                        savedEpSec > 3
+                          ? ep.runtime && ep.runtime > 0
+                            ? Math.max(6, Math.min(100, Math.round((savedEpSec / (ep.runtime * 60)) * 100)))
+                            : 14
+                          : 0;
 
                       const renderThumb = (size: 'sm' | 'md') => (
                         <div
@@ -907,6 +954,17 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                                 <Play className="h-4 w-4 fill-current ml-0.5" />
                               </span>
                             </span>
+                          )}
+                          {epProgressPct > 0 && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-white/25"
+                            >
+                              <div
+                                className="h-full bg-[#e50914]"
+                                style={{ width: `${epProgressPct}%` }}
+                              />
+                            </div>
                           )}
                         </div>
                       );

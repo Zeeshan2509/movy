@@ -286,6 +286,20 @@
   background: linear-gradient(180deg, rgba(15,15,15,0) 0%, rgba(15,15,15,0) 48%, rgba(15,15,15,0.16) 62%, rgba(15,15,15,0.4) 74%, rgba(15,15,15,0.68) 86%, rgba(15,15,15,0.9) 94%, var(--ink-950) 100%);
 }
 
+@keyframes mvHeroProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.mv-hero-progress {
+  transform-origin: left center;
+  animation: mvHeroProgress 8000ms linear forwards;
+}
+
 /* Streaming rail icon selector */
 .streaming-app-btn {
   position: relative;
