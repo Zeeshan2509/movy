@@ -340,19 +340,28 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        id: setup-android
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK platforms and NDK
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-${{ steps.setup-android.outputs.android-home }}}}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${SDK_ROOT}" ]; then
+            echo "Android SDK root not found at ${SDK_ROOT}"
+            exit 1
+          fi
+          SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "${SDKMANAGER}" ]; then
+            echo "sdkmanager not found under ${SDK_ROOT}/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
-          yes | sdkmanager "platforms;android-37" "build-tools;37.0.0" >/dev/null 2>&1 || true
-          yes | sdkmanager --licenses >/dev/null || true
+          echo "$(dirname "${SDKMANAGER}")" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+          yes | "${SDKMANAGER}" "platforms;android-37" "build-tools;37.0.0" >/dev/null 2>&1 || true
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
 
           NDK_PATH="${SDK_ROOT}/ndk/27.0.12077973"
           NDK_BIN="${NDK_PATH}/toolchains/llvm/prebuilt/linux-x86_64/bin"
