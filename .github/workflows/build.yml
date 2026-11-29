@@ -73,16 +73,16 @@ jobs:
         run: |
           case "${{ inputs.target }}" in
             windows-exe)
-              npx tauri build --ci --bundles nsis
+              node ./node_modules/@tauri-apps/cli/tauri.js build --ci --bundles nsis
               ;;
             windows-msi)
-              npx tauri build --ci --bundles msi
+              node ./node_modules/@tauri-apps/cli/tauri.js build --ci --bundles msi
               ;;
             windows-portable|desktop-portable)
-              npx tauri build --ci --no-bundle
+              node ./node_modules/@tauri-apps/cli/tauri.js build --ci --no-bundle
               ;;
             *)
-              npx tauri build --ci
+              node ./node_modules/@tauri-apps/cli/tauri.js build --ci
               ;;
           esac
 
@@ -175,9 +175,9 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           if [ "${{ inputs.target }}" = "linux-portable" ] || [ "${{ inputs.target }}" = "desktop-portable" ]; then
-            npx tauri build --ci --bundles appimage
+            node ./node_modules/@tauri-apps/cli/tauri.js build --ci --bundles appimage
           else
-            npx tauri build --ci
+            node ./node_modules/@tauri-apps/cli/tauri.js build --ci
           fi
 
       - name: Stage Linux artifacts
@@ -234,9 +234,9 @@ jobs:
       - name: Build ShaniFlix macOS Apple Silicon bundle
         run: |
           if [ "${{ inputs.target }}" = "macos-portable" ] || [ "${{ inputs.target }}" = "macos-arm64-portable" ] || [ "${{ inputs.target }}" = "desktop-portable" ]; then
-            npx tauri build --ci --target aarch64-apple-darwin --bundles app
+            node ./node_modules/@tauri-apps/cli/tauri.js build --ci --target aarch64-apple-darwin --bundles app
           else
-            npx tauri build --ci --target aarch64-apple-darwin
+            node ./node_modules/@tauri-apps/cli/tauri.js build --ci --target aarch64-apple-darwin
           fi
 
       - name: Stage macOS Apple Silicon artifacts
@@ -295,9 +295,9 @@ jobs:
       - name: Build ShaniFlix macOS Intel bundle
         run: |
           if [ "${{ inputs.target }}" = "macos-portable" ] || [ "${{ inputs.target }}" = "macos-x64-portable" ] || [ "${{ inputs.target }}" = "desktop-portable" ]; then
-            npx tauri build --ci --target x86_64-apple-darwin --bundles app
+            node ./node_modules/@tauri-apps/cli/tauri.js build --ci --target x86_64-apple-darwin --bundles app
           else
-            npx tauri build --ci --target x86_64-apple-darwin
+            node ./node_modules/@tauri-apps/cli/tauri.js build --ci --target x86_64-apple-darwin
           fi
 
       - name: Stage macOS Intel artifacts
@@ -334,11 +334,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Set up Java (JDK 17)
+      - name: Set up Java (JDK 21)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Android SDK
         id: setup-android
@@ -350,18 +350,35 @@ jobs:
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
           yes | sdkmanager --licenses >/dev/null || true
-          yes | sdkmanager --update >/dev/null || true
-          sdkmanager "platform-tools" "ndk;27.0.12077973"
-          sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37" || true
-          sdkmanager "platforms;android-36" || sdkmanager "platforms;android-35" || sdkmanager "platforms;android-34"
-          if [ -d "${SDK_ROOT}/platforms/android-37.0" ] && [ ! -e "${SDK_ROOT}/platforms/android-37" ]; then
-            ln -s "${SDK_ROOT}/platforms/android-37.0" "${SDK_ROOT}/platforms/android-37"
-          fi
-          sdkmanager "build-tools;37.0.0" || sdkmanager "build-tools;36.0.0" || sdkmanager "build-tools;35.0.1" || sdkmanager "build-tools;35.0.0" || sdkmanager "build-tools;34.0.0"
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+          yes | sdkmanager "platforms;android-37" "build-tools;37.0.0" >/dev/null 2>&1 || true
           yes | sdkmanager --licenses >/dev/null || true
-          echo "NDK_HOME=${SDK_ROOT}/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+          NDK_PATH="${SDK_ROOT}/ndk/27.0.12077973"
+          NDK_BIN="${NDK_PATH}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${NDK_PATH}" >> "$GITHUB_ENV"
+
+          echo "CC_aarch64_linux_android=${NDK_BIN}/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=${NDK_BIN}/aarch64-linux-android24-clang++" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=${NDK_BIN}/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB_aarch64_linux_android=${NDK_BIN}/llvm-ranlib" >> "$GITHUB_ENV"
+
+          echo "CC_armv7_linux_androideabi=${NDK_BIN}/armv7a-linux-androideabi24-clang" >> "$GITHUB_ENV"
+          echo "CXX_armv7_linux_androideabi=${NDK_BIN}/armv7a-linux-androideabi24-clang++" >> "$GITHUB_ENV"
+          echo "AR_armv7_linux_androideabi=${NDK_BIN}/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB_armv7_linux_androideabi=${NDK_BIN}/llvm-ranlib" >> "$GITHUB_ENV"
+
+          echo "CC_i686_linux_android=${NDK_BIN}/i686-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CXX_i686_linux_android=${NDK_BIN}/i686-linux-android24-clang++" >> "$GITHUB_ENV"
+          echo "AR_i686_linux_android=${NDK_BIN}/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB_i686_linux_android=${NDK_BIN}/llvm-ranlib" >> "$GITHUB_ENV"
+
+          echo "CC_x86_64_linux_android=${NDK_BIN}/x86_64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=${NDK_BIN}/x86_64-linux-android24-clang++" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=${NDK_BIN}/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB_x86_64_linux_android=${NDK_BIN}/llvm-ranlib" >> "$GITHUB_ENV"
 
       - name: Set up Rust stable with Android targets
         uses: dtolnay/rust-toolchain@stable
@@ -385,14 +402,18 @@ jobs:
       - name: Initialize Tauri Android project
         run: |
           if [ ! -d "src-tauri/gen/android" ]; then
-            npx tauri android init --ci --skip-targets-install
+            node ./node_modules/@tauri-apps/cli/tauri.js android init --ci --skip-targets-install
           fi
-          if [ ! -e "${ANDROID_HOME}/platforms/android-37" ]; then
-            FALLBACK_API=$(ls -1 "${ANDROID_HOME}/platforms" | sed -n 's/^android-\([0-9][0-9]*\).*/\1/p' | sort -n | tail -n 1)
-            if [ -n "$FALLBACK_API" ]; then
-              echo "Syncing Gradle compileSdk/targetSdk to installed Android API ${FALLBACK_API}"
-              find src-tauri/gen/android -name "build.gradle.kts" -exec sed -i -E "s/compileSdk = 37/compileSdk = ${FALLBACK_API}/g; s/targetSdk = 37/targetSdk = ${FALLBACK_API}/g" {} +
+          if [ -d "src-tauri/icons/android" ] && [ -d "src-tauri/gen/android/app/src/main/res" ]; then
+            cp -R src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
+          fi
+          if [ ! -f "${ANDROID_HOME}/platforms/android-37/android.jar" ] || [ ! -d "${ANDROID_HOME}/build-tools/37.0.0" ]; then
+            TARGET_API=36
+            if [ ! -f "${ANDROID_HOME}/platforms/android-36/android.jar" ]; then
+              TARGET_API=$(ls -1 "${ANDROID_HOME}/platforms" | sed -n 's/^android-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)
             fi
+            echo "Syncing Gradle compileSdk/targetSdk to installed Android API ${TARGET_API}"
+            find src-tauri/gen/android -name "build.gradle.kts" -exec sed -i -E "s/compileSdk = [0-9]+/compileSdk = ${TARGET_API}/g; s/targetSdk = [0-9]+/targetSdk = ${TARGET_API}/g" {} +
           fi
 
       - name: Build Android Debug APK
@@ -400,14 +421,14 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
           CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
-        run: npx tauri android build --debug --apk --ci
+        run: node ./node_modules/@tauri-apps/cli/tauri.js android build --debug --apk --ci --ignore-version-mismatches
 
       - name: Build Android Release APK
         if: ${{ inputs.android_variant == 'release' }}
         env:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
           CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
-        run: npx tauri android build --apk --ci
+        run: node ./node_modules/@tauri-apps/cli/tauri.js android build --apk --ci --ignore-version-mismatches
 
       - name: Sign unsigned release APK for direct installation
         if: ${{ inputs.android_variant == 'release' }}
@@ -470,35 +491,65 @@ jobs:
       - name: Install npm dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Expose Node & Rust binaries to Xcode script shells
+        run: |
+          NODE_BIN_DIR="$(dirname "$(which node)")"
+          sudo mkdir -p /usr/local/bin
+          sudo rm -f /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx
+          printf '#!/bin/sh\nexec "%s/node" "$@"\n' "$NODE_BIN_DIR" | sudo tee /usr/local/bin/node >/dev/null
+          printf '#!/bin/sh\nexec "%s/npm" "$@"\n' "$NODE_BIN_DIR" | sudo tee /usr/local/bin/npm >/dev/null
+          printf '#!/bin/sh\nexec "%s/npx" "$@"\n' "$NODE_BIN_DIR" | sudo tee /usr/local/bin/npx >/dev/null
+          sudo chmod +x /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx
+          sudo ln -sf "${HOME}/.cargo/bin/cargo" /usr/local/bin/cargo
+          sudo ln -sf "${HOME}/.cargo/bin/rustc" /usr/local/bin/rustc
+          sudo ln -sf "${HOME}/.cargo/bin/rustup" /usr/local/bin/rustup
+          echo "CARGO_HOME=${HOME}/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=${HOME}/.rustup" >> "$GITHUB_ENV"
+
       - name: Build frontend bundle
         run: npm run build
 
       - name: Initialize Tauri iOS project
+        env:
+          APPLE_DEVELOPMENT_TEAM: "0000000000"
         run: |
           if [ ! -d "src-tauri/gen/apple" ]; then
-            npx tauri ios init --ci --skip-targets-install
+            node ./node_modules/@tauri-apps/cli/tauri.js ios init --ci --skip-targets-install
+          fi
+          if [ -d "src-tauri/icons/ios" ]; then
+            APPICON_DIR=$(find src-tauri/gen/apple -type d -name "AppIcon.appiconset" | head -n 1)
+            if [ -n "$APPICON_DIR" ]; then
+              cp -f src-tauri/icons/ios/*.png "$APPICON_DIR/" || true
+            fi
           fi
 
       - name: Archive unsigned iOS app bundle
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:$(dirname "$(which node)"):/opt/homebrew/bin:/usr/local/bin:$PATH"
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" -type d | head -n 1)
           if [ -z "$XCODEPROJ" ]; then
             echo "No .xcodeproj found in src-tauri/gen/apple"
             exit 1
           fi
-          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1; next} flag && NF {print $1; exit}')
-          echo "Archiving project=$XCODEPROJ scheme=$SCHEME"
+          xcodebuild -list -project "$XCODEPROJ"
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/^[[:space:]]*Schemes:/{flag=1; next} flag && /^[[:space:]]*$/{exit} flag {gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit}')
+          CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/^[[:space:]]*Build Configurations:/{flag=1; next} flag && /^[[:space:]]*$/{exit} flag && tolower($1)=="release" {gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit}')
+          CONFIG="${CONFIG:-Release}"
+          echo "Archiving project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
           xcodebuild archive \
             -project "$XCODEPROJ" \
             -scheme "$SCHEME" \
             -destination 'generic/platform=iOS' \
-            -archivePath src-tauri/gen/apple/build/ShaniFlix.xcarchive \
-            -configuration Release \
+            -archivePath "$PWD/src-tauri/gen/apple/build/ShaniFlix.xcarchive" \
+            -configuration "$CONFIG" \
+            CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM=""
+            CODE_SIGN_ENTITLEMENTS="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO
 
       - name: Package unsigned iOS IPA
         run: |

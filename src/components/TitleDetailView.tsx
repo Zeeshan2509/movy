@@ -887,7 +887,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                 <div className="relative">
                   <div
                     ref={epListScrollRef}
-                    className="no-scrollbar flex max-h-[min(32rem,58dvh)] lg:max-h-[40rem] flex-col gap-2 overflow-y-scroll overscroll-y-contain pb-9"
+                    className="no-scrollbar flex max-h-[min(32rem,58dvh)] lg:max-h-[40rem] flex-col gap-2 overflow-y-scroll pb-9"
                   >
                     {visibleListEpisodes.map((ep) => {
                       const epKey = `${ep.id}-${ep.episodeNumber}`;

@@ -32,8 +32,10 @@
     "targets": "all",
     "windows": {
       "nsis": {
+        "template": "nsis/installer.nsi",
         "headerImage": "nsis/header.bmp",
         "sidebarImage": "nsis/sidebar.bmp",
+        "uninstallerHeaderImage": "nsis/uninstaller_header.bmp",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "installMode": "both",
