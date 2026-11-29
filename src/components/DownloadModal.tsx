@@ -441,7 +441,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                   className="text-xs font-medium text-[#e5e5e5] truncate mt-0.5"
                   title={saveDirectory || 'Resolving folder...'}
                 >
-                  {saveDirectory || 'Resolving default Downloads/Movy folder...'}
+                  {saveDirectory || 'Resolving default Downloads/ShaniFlix folder...'}
                 </p>
               </div>
               <button

@@ -41,8 +41,6 @@ export const ShaniFlixMark: React.FC<{ className?: string }> = ({ className = 'h
   </svg>
 );
 
-export const MoviesxMark = ShaniFlixMark;
-
 export const ProviderWordmark: React.FC<{ id: StreamingProviderId; active?: boolean }> = ({
   id,
   active = false,

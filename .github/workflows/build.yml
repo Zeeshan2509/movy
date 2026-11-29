@@ -98,12 +98,12 @@ jobs:
               find src-tauri/target -path "*/release/bundle/msi/*.msi" -exec cp {} dist-artifacts/windows/ \;
               ;;
             windows-portable|desktop-portable)
-              cp src-tauri/target/release/moviesx.exe dist-artifacts/windows/ShaniFlix-windows-portable.exe
+              cp src-tauri/target/release/shaniflix.exe dist-artifacts/windows/ShaniFlix-windows-portable.exe
               ;;
             *)
               find src-tauri/target -path "*/release/bundle/nsis/*.exe" -exec cp {} dist-artifacts/windows/ \;
               find src-tauri/target -path "*/release/bundle/msi/*.msi" -exec cp {} dist-artifacts/windows/ \;
-              cp src-tauri/target/release/moviesx.exe dist-artifacts/windows/ShaniFlix-windows-portable.exe
+              cp src-tauri/target/release/shaniflix.exe dist-artifacts/windows/ShaniFlix-windows-portable.exe
               ;;
           esac
           ls -lh dist-artifacts/windows
@@ -528,6 +528,29 @@ jobs:
           fi
           if [ -f "src-tauri/gen/apple/project.yml" ]; then
             sed -i '' "s|node_modules/@tauri-apps/cli/tauri.js|$PWD/node_modules/@tauri-apps/cli/tauri.js|g" src-tauri/gen/apple/project.yml
+            ruby -ryaml -e '
+              p = "src-tauri/gen/apple/project.yml"
+              y = YAML.load_file(p)
+              unsigned = {
+                "CODE_SIGN_STYLE" => "Manual",
+                "CODE_SIGNING_ALLOWED" => "NO",
+                "CODE_SIGNING_REQUIRED" => "NO",
+                "CODE_SIGN_IDENTITY" => "",
+                "CODE_SIGN_ENTITLEMENTS" => "",
+                "PROVISIONING_PROFILE_SPECIFIER" => "",
+                "DEVELOPMENT_TEAM" => "",
+                "ENABLE_USER_SCRIPT_SANDBOXING" => "NO"
+              }
+              y["settings"] ||= {}
+              y["settings"]["base"] = (y["settings"]["base"] || {}).merge(unsigned)
+              (y["targets"] || {}).each_value do |t|
+                next unless t.is_a?(Hash)
+                t["settings"] ||= {}
+                t["settings"]["base"] = (t["settings"]["base"] || {}).merge(unsigned)
+                (t["settings"]["configs"] || {}).each_value { |c| c.merge!(unsigned) if c.is_a?(Hash) }
+              end
+              File.write(p, YAML.dump(y))
+            '
             (cd src-tauri/gen/apple && xcodegen generate)
             grep -n -C 3 "xcode-script" src-tauri/gen/apple/project.yml || true
           fi
@@ -538,45 +561,34 @@ jobs:
             fi
           fi
 
-      - name: Archive unsigned iOS app bundle
+      - name: Build and archive unsigned iOS app via Tauri CLI
+        env:
+          APPLE_DEVELOPMENT_TEAM: "0000000000"
         run: |
           export PATH="$HOME/.cargo/bin:$(dirname "$(which node)"):/opt/homebrew/bin:/usr/local/bin:$PATH"
-          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" -type d | head -n 1)
-          if [ -z "$XCODEPROJ" ]; then
-            echo "No .xcodeproj found in src-tauri/gen/apple"
-            exit 1
-          fi
-          xcodebuild -list -project "$XCODEPROJ"
-          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/^[[:space:]]*Schemes:/{flag=1; next} flag && /^[[:space:]]*$/{exit} flag {gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit}')
-          CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/^[[:space:]]*Build Configurations:/{flag=1; next} flag && /^[[:space:]]*$/{exit} flag && tolower($1)=="release" {gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit}')
-          CONFIG="${CONFIG:-Release}"
-          echo "Archiving project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
-          xcodebuild archive \
-            -project "$XCODEPROJ" \
-            -scheme "$SCHEME" \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$PWD/src-tauri/gen/apple/build/ShaniFlix.xcarchive" \
-            -configuration "$CONFIG" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            DEVELOPMENT_TEAM="" \
-            ENABLE_USER_SCRIPT_SANDBOXING=NO
+          node ./node_modules/@tauri-apps/cli/tauri.js ios build --ci --target aarch64 --export-method debugging --ignore-version-mismatches || true
 
       - name: Package unsigned iOS IPA
         run: |
-          mkdir -p dist-artifacts/ios src-tauri/gen/apple/build/Payload
-          APP_PATH=$(find src-tauri/gen/apple/build/ShaniFlix.xcarchive/Products/Applications -maxdepth 1 -name "*.app" -type d | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            echo "No .app bundle produced inside ShaniFlix.xcarchive"
-            exit 1
+          mkdir -p dist-artifacts/ios
+          IPA_PATH=$(find src-tauri/gen/apple/build -name "*.ipa" -type f | head -n 1)
+          if [ -n "$IPA_PATH" ]; then
+            cp "$IPA_PATH" dist-artifacts/ios/ShaniFlix-ios-unsigned.ipa
+          else
+            APP_PATH=$(find src-tauri/gen/apple/build -path "*/Products/Applications/*.app" -type d | head -n 1)
+            if [ -z "$APP_PATH" ]; then
+              APP_PATH=$(find "${HOME}/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/*-iphoneos/*.app" -type d | head -n 1)
+            fi
+            if [ -z "$APP_PATH" ]; then
+              echo "No .app bundle produced by tauri ios build"
+              find src-tauri/gen/apple/build -maxdepth 4 2>/dev/null || true
+              exit 1
+            fi
+            mkdir -p src-tauri/gen/apple/build/Payload
+            cp -R "$APP_PATH" src-tauri/gen/apple/build/Payload/
+            (cd src-tauri/gen/apple/build && zip -qr ../../../../dist-artifacts/ios/ShaniFlix-ios-unsigned.ipa Payload)
+            rm -rf src-tauri/gen/apple/build/Payload
           fi
-          cp -R "$APP_PATH" src-tauri/gen/apple/build/Payload/
-          (cd src-tauri/gen/apple/build && zip -qr ../../../../dist-artifacts/ios/ShaniFlix-ios-unsigned.ipa Payload)
-          rm -rf src-tauri/gen/apple/build/Payload
           ls -lh dist-artifacts/ios
 
       - name: Upload iOS IPA artifact

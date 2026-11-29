@@ -1807,7 +1807,7 @@ fn resolve_default_download_path(app: &AppHandle) -> PathBuf {
         })
         .unwrap_or_else(|| PathBuf::from("Downloads"));
 
-    let target = base_downloads.join("Movy");
+    let target = base_downloads.join("ShaniFlix");
     let _ = fs::create_dir_all(&target);
     target
 }
