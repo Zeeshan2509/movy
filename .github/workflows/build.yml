@@ -415,6 +415,7 @@ jobs:
             echo "Syncing Gradle compileSdk/targetSdk to installed Android API ${TARGET_API}"
             find src-tauri/gen/android -name "build.gradle.kts" -exec sed -i -E "s/compileSdk = [0-9]+/compileSdk = ${TARGET_API}/g; s/targetSdk = [0-9]+/targetSdk = ${TARGET_API}/g" {} +
           fi
+          grep -nE "executable =|val args =" src-tauri/gen/android/buildSrc/src/main/kotlin/BuildTask.kt || true
 
       - name: Build Android Debug APK
         if: ${{ inputs.android_variant == 'debug' }}
@@ -515,6 +516,11 @@ jobs:
         run: |
           if [ ! -d "src-tauri/gen/apple" ]; then
             node ./node_modules/@tauri-apps/cli/tauri.js ios init --ci --skip-targets-install
+          fi
+          if [ -f "src-tauri/gen/apple/project.yml" ]; then
+            sed -i '' "s|node_modules/@tauri-apps/cli/tauri.js|$PWD/node_modules/@tauri-apps/cli/tauri.js|g" src-tauri/gen/apple/project.yml
+            (cd src-tauri/gen/apple && xcodegen generate)
+            grep -n -C 3 "xcode-script" src-tauri/gen/apple/project.yml || true
           fi
           if [ -d "src-tauri/icons/ios" ]; then
             APPICON_DIR=$(find src-tauri/gen/apple -type d -name "AppIcon.appiconset" | head -n 1)
