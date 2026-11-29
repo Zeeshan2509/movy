@@ -30,6 +30,19 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "nsis": {
+        "headerImage": "nsis/header.bmp",
+        "sidebarImage": "nsis/sidebar.bmp",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installMode": "both",
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    },
+    "iOS": {
+      "minimumSystemVersion": "15.0"
+    },
     "android": {
       "minSdkVersion": 24
     },
