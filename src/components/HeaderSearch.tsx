@@ -435,13 +435,23 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
                             type="button"
                             onClick={() => setScope(tab.value)}
                             aria-pressed={active}
-                            className={
+                            className={`h-7 px-2.5 rounded-[6px] text-[12px] whitespace-nowrap transition-colors ${
                               active
-                                ? 'h-7 px-2.5 rounded-[6px] text-[12px] font-semibold text-white bg-[#353535] whitespace-nowrap'
-                                : 'h-7 px-2.5 rounded-[6px] text-[12px] font-medium text-[#b3b3b3] hover:text-white hover:bg-white/[0.06] transition-colors whitespace-nowrap'
-                            }
+                                ? 'text-white bg-[#353535]'
+                                : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
+                            }`}
                           >
-                            {tab.label}
+                            <span className="inline-grid place-items-center">
+                              <span
+                                aria-hidden="true"
+                                className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none"
+                              >
+                                {tab.label}
+                              </span>
+                              <span className={`col-start-1 row-start-1 ${active ? 'font-semibold' : 'font-medium'}`}>
+                                {tab.label}
+                              </span>
+                            </span>
                           </button>
                         );
                       })}

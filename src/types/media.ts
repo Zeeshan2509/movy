@@ -1,6 +1,6 @@
 export type MediaType = 'movie' | 'tv' | 'anime';
 
-export type NavTab = 'home' | 'movie' | 'tv' | 'anime' | 'watchlist';
+export type NavTab = 'home' | 'movie' | 'tv' | 'anime' | 'watchlist' | 'downloads';
 
 export type StreamingProviderId =
   | 'netflix'

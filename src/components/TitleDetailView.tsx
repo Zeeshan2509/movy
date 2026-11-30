@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownNarrowWide,
@@ -7,7 +7,6 @@ import {
   Bookmark,
   Check,
   ChevronDown,
-  ChevronUp,
   Download,
   Film,
   LayoutGrid,
@@ -97,7 +96,6 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
   onOpenDownload,
   onToggleWatchlist,
 }) => {
-  const pillGroupId = useId();
   const { getItemProgress } = useWatchProgress();
   const [detail, setDetail] = useState<MediaItem>(item);
   const [selectedSeason, setSelectedSeason] = useState(1);
@@ -138,21 +136,22 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!epSearchOpen || isDesktop) return;
-    const container = epControlsRightRef.current?.parentElement?.parentElement;
-    if (container) {
-      setMobileSearchW(Math.max(150, Math.min(260, container.clientWidth - 132)));
-    }
+    if (!epSearchOpen) return;
+    const syncWidth = () => {
+      if (isDesktop) return;
+      const container = epControlsRightRef.current?.parentElement;
+      if (container) {
+        setMobileSearchW(Math.max(136, Math.min(260, container.clientWidth - 178)));
+      }
+    };
+    syncWidth();
+    window.addEventListener('resize', syncWidth);
     const timer = window.setTimeout(() => epSearchInputRef.current?.focus(), 40);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.removeEventListener('resize', syncWidth);
+      window.clearTimeout(timer);
+    };
   }, [epSearchOpen, isDesktop]);
-
-  useEffect(() => {
-    if (epSearchOpen) {
-      const timer = window.setTimeout(() => epSearchInputRef.current?.focus(), 40);
-      return () => window.clearTimeout(timer);
-    }
-  }, [epSearchOpen]);
 
   // Close season dropdown on outside click
   useEffect(() => {
@@ -168,7 +167,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
 
   // Reset state when title item changes
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
     setDetail(item);
     setSelectedSeason(1);
     setSeasonDropdownOpen(false);
@@ -284,27 +283,45 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
     [filteredEpisodes, visibleCount],
   );
 
-  // Track episode list vertical scrollability + bottom state for Movy's scroll hint
+  // Track episode list vertical scrollability + bottom state and chain wheel scroll cleanly at boundaries
   useEffect(() => {
     const el = epListScrollRef.current;
     if (!el || viewMode !== 'list') {
       setListCanScroll(false);
+      setListNearBottom(true);
       return;
     }
     const syncScroll = () => {
-      const scrollable = el.scrollHeight - el.clientHeight > 16;
-      const nearEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+      const scrollable = el.scrollHeight - el.clientHeight > 8;
+      const nearEnd = !scrollable || el.scrollTop + el.clientHeight >= el.scrollHeight - 12;
       setListCanScroll(scrollable);
       setListNearBottom(nearEnd);
     };
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) < 0.5) return;
+      const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? window.innerHeight : 1;
+      const dy = e.deltaY * scale;
+      const maxTop = el.scrollHeight - el.clientHeight;
+      if (maxTop <= 1) return;
+
+      const atTop = el.scrollTop <= 0.5;
+      const atBottom = el.scrollTop >= maxTop - 0.5;
+      if ((dy < 0 && atTop) || (dy > 0 && atBottom)) {
+        e.preventDefault();
+        window.scrollBy({ top: dy, behavior: 'auto' });
+      }
+    };
+
     syncScroll();
     el.addEventListener('scroll', syncScroll, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('resize', syncScroll);
     return () => {
       el.removeEventListener('scroll', syncScroll);
+      el.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', syncScroll);
     };
-  }, [viewMode, visibleListEpisodes.length, expandedMobileEpId]);
+  }, [viewMode, visibleListEpisodes.length, expandedMobileEpId, episodesLoading]);
 
   const recommendations = useMemo(() => {
     if (detail.recommendations && detail.recommendations.length > 0) {
@@ -417,21 +434,23 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                 <span>Back</span>
               </button>
 
-              {detail.logoUrl && !logoFailed ? (
-                <div className="w-[min(340px,74vw)] md:w-[min(440px,38vw)] h-[72px] md:h-[96px] mb-4">
-                  <img
-                    src={detail.logoUrl}
-                    alt={detail.title}
-                    referrerPolicy="no-referrer"
-                    onError={() => setLogoFailed(true)}
-                    className="h-full w-full object-contain object-left-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.6)]"
-                  />
-                </div>
-              ) : (
-                <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.06] text-white [text-wrap:balance] drop-shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
-                  {detail.title}
-                </h1>
-              )}
+              <div className="min-h-[72px] md:min-h-[96px] flex items-end mb-4">
+                {detail.logoUrl && !logoFailed ? (
+                  <div className="w-[min(340px,74vw)] md:w-[min(440px,38vw)] h-[72px] md:h-[96px]">
+                    <img
+                      src={detail.logoUrl}
+                      alt={detail.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => setLogoFailed(true)}
+                      className="h-full w-full object-contain object-left-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.6)]"
+                    />
+                  </div>
+                ) : (
+                  <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.06] text-white [text-wrap:balance] drop-shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
+                    {detail.title}
+                  </h1>
+                )}
+              </div>
 
               {detail.tagline && (
                 <p className="mt-2 text-sm italic text-[#b3b3b3]">{detail.tagline}</p>
@@ -558,116 +577,114 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
         {/* Original Movy Episodes Section (List View + Card View + Season Selector + Search Pill + Order Toggle) */}
         {(detail.mediaType === 'tv' || detail.mediaType === 'anime') && (
           <section aria-label="Episodes" className="w-full pt-2">
-            {/* Movy Episodes Header Row */}
-            <div className="flex items-center justify-between gap-3 mb-4 md:mb-5">
+            {/* Episodes Header Row — fixed height & anchored right controls prevent shifting */}
+            <div className="relative flex items-center justify-between gap-3 min-h-[56px] mb-4 md:mb-5">
               <div
-                className={`min-w-0 transition-opacity duration-200 ${
-                  epSearchOpen && !isDesktop ? 'opacity-0 pointer-events-none w-0 overflow-hidden' : ''
+                className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                  epSearchOpen && !isDesktop ? 'opacity-0 pointer-events-none' : ''
                 }`}
               >
-                {hasMultipleSeasons ? (
-                  <div ref={seasonDropdownRef} className="relative inline-block">
-                    <button
-                      type="button"
-                      onClick={() => setSeasonDropdownOpen((o) => !o)}
-                      aria-expanded={seasonDropdownOpen}
-                      aria-haspopup="listbox"
-                      className="inline-flex items-center gap-1.5 text-lg font-semibold leading-tight tracking-[-0.015em] text-[#f2f2f2] hover:text-white md:text-[22px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-[4px]"
-                    >
-                      <span className="truncate">{seasonHeadingLabel}</span>
-                      <ChevronDown
-                        size={18}
-                        className={`shrink-0 text-[#8c8c8c] transition-transform duration-200 ${
-                          seasonDropdownOpen ? 'rotate-180 text-white' : ''
-                        }`}
-                      />
-                    </button>
+                <div className="flex items-center gap-3 min-h-[28px] md:min-h-[32px]">
+                  {hasMultipleSeasons ? (
+                    <div ref={seasonDropdownRef} className="relative inline-flex items-center min-h-[28px] md:min-h-[32px]">
+                      <button
+                        type="button"
+                        onClick={() => setSeasonDropdownOpen((o) => !o)}
+                        aria-expanded={seasonDropdownOpen}
+                        aria-haspopup="listbox"
+                        className="inline-flex items-center gap-1.5 text-lg font-semibold leading-tight tracking-[-0.015em] text-[#f2f2f2] hover:text-white md:text-[22px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-[4px]"
+                      >
+                        <span className="truncate">{seasonHeadingLabel}</span>
+                        <ChevronDown
+                          size={18}
+                          className={`shrink-0 text-[#8c8c8c] transition-transform duration-200 ${
+                            seasonDropdownOpen ? 'rotate-180 text-white' : ''
+                          }`}
+                        />
+                      </button>
 
-                    <AnimatePresence>
-                      {seasonDropdownOpen && (
-                        <motion.div
-                          initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                          animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                          role="listbox"
-                          aria-label="Seasons"
-                          className="mv-panel absolute left-0 top-[calc(100%+6px)] z-30 min-w-[160px] max-h-72 overflow-y-auto p-1.5 scrollbar-styles"
+                      <AnimatePresence>
+                        {seasonDropdownOpen && (
+                          <motion.div
+                            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                            role="listbox"
+                            aria-label="Seasons"
+                            className="mv-panel absolute left-0 top-[calc(100%+6px)] z-30 min-w-[160px] max-h-72 overflow-y-auto p-1.5 scrollbar-styles"
+                          >
+                            {seasonNumbers.map((s) => {
+                              const active = s === selectedSeason;
+                              return (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={active}
+                                  onClick={() => {
+                                    setSelectedSeason(s);
+                                    setSeasonDropdownOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between rounded-[8px] px-3 py-2 text-left text-[13px] transition-colors ${
+                                    active
+                                      ? 'bg-[#353535] font-semibold text-white'
+                                      : 'text-[#b3b3b3] hover:bg-white/[0.06] hover:text-white'
+                                  }`}
+                                >
+                                  <span>Season {s}</span>
+                                  {active && <Check size={14} className="text-white" />}
+                                </button>
+                              );
+                            })}
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  ) : (
+                    <h2 className="min-h-[28px] md:min-h-[32px] flex items-center truncate text-lg font-semibold leading-tight tracking-[-0.015em] text-[#f2f2f2] md:text-[22px]">
+                      {seasonHeadingLabel}
+                    </h2>
+                  )}
+
+                  {detail.mediaType === 'anime' && (
+                    <div className="inline-flex h-8 w-[80px] shrink-0 items-center rounded-full bg-[#212121] p-[3px]">
+                      {(['sub', 'dub'] as const).map((audio) => (
+                        <button
+                          key={audio}
+                          type="button"
+                          onClick={() => setAnimeAudio(audio)}
+                          className={`h-[26px] w-[37px] shrink-0 rounded-full text-[11px] font-bold uppercase transition-colors ${
+                            animeAudio === audio
+                              ? 'bg-white text-[#0f0f0f]'
+                              : 'text-[#8c8c8c] hover:text-white'
+                          }`}
                         >
-                          {seasonNumbers.map((s) => {
-                            const active = s === selectedSeason;
-                            return (
-                              <button
-                                key={s}
-                                type="button"
-                                role="option"
-                                aria-selected={active}
-                                onClick={() => {
-                                  setSelectedSeason(s);
-                                  setSeasonDropdownOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between rounded-[8px] px-3 py-2 text-left text-[13px] transition-colors ${
-                                  active
-                                    ? 'bg-[#353535] font-semibold text-white'
-                                    : 'text-[#b3b3b3] hover:bg-white/[0.06] hover:text-white'
-                                }`}
-                              >
-                                <span>Season {s}</span>
-                                {active && <Check size={14} className="text-white" />}
-                              </button>
-                            );
-                          })}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                ) : (
-                  <h2 className="truncate text-lg font-semibold leading-tight tracking-[-0.015em] text-[#f2f2f2] md:text-[22px]">
-                    {seasonHeadingLabel}
-                  </h2>
-                )}
+                          {audio}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-                {totalEpCount > 0 && (
-                  <p className="mt-1 truncate text-[13px] text-[#8c8c8c] md:text-sm tabular-nums">
-                    {totalEpCount} {totalEpCount === 1 ? 'episode' : 'episodes'}
-                  </p>
-                )}
+                <p className="mt-1 min-h-[20px] truncate text-[13px] text-[#8c8c8c] md:text-sm tabular-nums">
+                  {episodesLoading
+                    ? 'Loading episodes…'
+                    : totalEpCount > 0
+                      ? `${totalEpCount} ${totalEpCount === 1 ? 'episode' : 'episodes'}`
+                      : 'No episodes listed'}
+                </p>
               </div>
 
-              {/* Right Movy Controls Pill Cluster */}
+              {/* Right Controls Cluster — fixed-width buttons stay anchored in place */}
               <div ref={epControlsRightRef} className="flex shrink-0 items-center gap-2 ml-auto">
-                {detail.mediaType === 'anime' && (
-                  <div className={`${pillBtnClass} inline-flex items-center p-[3px]`}>
-                    {(['sub', 'dub'] as const).map((audio) => (
-                      <button
-                        key={audio}
-                        type="button"
-                        onClick={() => setAnimeAudio(audio)}
-                        className={`h-[30px] px-2.5 rounded-full text-[11px] font-bold uppercase transition-colors ${
-                          animeAudio === audio
-                            ? 'bg-white text-[#0f0f0f]'
-                            : 'text-[#8c8c8c] hover:text-white'
-                        }`}
-                      >
-                        {audio}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Animated Search Pill */}
-                <motion.div
-                  className={`${pillBtnClass} flex items-center overflow-hidden ${
-                    epSearchOpen
-                      ? 'pl-3 pr-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] focus-within:bg-[#2a2a2a] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.32)]'
-                      : 'justify-center hover:bg-[#353535]'
-                  }`}
-                  initial={false}
-                  animate={{ width: epSearchOpen ? (isDesktop ? 240 : mobileSearchW) : 36 }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  {epSearchOpen ? (
-                    <>
+                {/* Fixed-Anchor Search Control (search input expands leftward cleanly without moving Search/X, Sort, or List/Card buttons) */}
+                <div className="relative h-9 w-9 shrink-0">
+                  {epSearchOpen && (
+                    <div
+                      style={{ width: isDesktop ? 220 : mobileSearchW }}
+                      className="absolute right-[44px] top-0 z-20 flex h-9 items-center rounded-full bg-[#2a2a2a] pl-3 pr-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.24)]"
+                    >
                       <Search className="h-4 w-4 shrink-0 text-[#8c8c8c]" strokeWidth={2.25} />
                       <input
                         ref={epSearchInputRef}
@@ -680,27 +697,31 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                         aria-label="Search episode"
                         className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[13px] text-[#f2f2f2] outline-none placeholder:text-[#8c8c8c]"
                       />
-                      <button
-                        type="button"
-                        onClick={handleCloseEpisodeSearch}
-                        aria-label="Clear search"
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8c8c8c] transition-colors hover:bg-white/10 hover:text-white"
-                      >
-                        <X className="h-4 w-4" strokeWidth={2.25} />
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setEpSearchOpen(true)}
-                      title="Search episode…"
-                      aria-label="Search episode"
-                      className="flex h-full w-full items-center justify-center rounded-full text-[#f2f2f2] hover:text-white"
-                    >
-                      <Search className="h-4 w-4" strokeWidth={2.25} />
-                    </button>
+                    </div>
                   )}
-                </motion.div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (epSearchOpen) {
+                        handleCloseEpisodeSearch();
+                      } else {
+                        setEpSearchOpen(true);
+                      }
+                    }}
+                    title={epSearchOpen ? 'Close search' : 'Search episode…'}
+                    aria-label={epSearchOpen ? 'Close search' : 'Search episode'}
+                    aria-expanded={epSearchOpen}
+                    className={`${pillBtnClass} flex h-9 w-9 items-center justify-center ${
+                      epSearchOpen ? 'bg-[#353535] text-white' : 'text-[#f2f2f2] hover:bg-[#353535] hover:text-white'
+                    }`}
+                  >
+                    {epSearchOpen ? (
+                      <X className="h-4 w-4" strokeWidth={2.25} />
+                    ) : (
+                      <Search className="h-4 w-4" strokeWidth={2.25} />
+                    )}
+                  </button>
+                </div>
 
                 {/* Reverse Sort Order */}
                 <button
@@ -709,7 +730,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                   title="Reverse episode order"
                   aria-label="Reverse episode order"
                   aria-pressed={!sortAsc}
-                  className={`${pillBtnClass} flex w-9 items-center justify-center hover:bg-[#353535] hover:text-white`}
+                  className={`${pillBtnClass} flex h-9 w-9 shrink-0 items-center justify-center hover:bg-[#353535] hover:text-white`}
                 >
                   {sortAsc ? (
                     <ArrowDownNarrowWide className="h-4 w-4" strokeWidth={2.25} />
@@ -718,12 +739,19 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                   )}
                 </button>
 
-                {/* List / Card View Segmented Switch with spring pill */}
+                {/* List / Card View Segmented Switch (Compositor-only sliding pill) */}
                 <div
-                  className={`${pillBtnClass} flex shrink-0 items-center gap-0.5 p-[3px]`}
+                  className="relative flex h-9 w-[74px] shrink-0 items-center rounded-full bg-[#212121] p-[3px]"
                   role="group"
                   aria-label="Episode layout"
                 >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-[3px] left-[3px] h-[30px] w-[34px] rounded-full bg-white transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{
+                      transform: viewMode === 'card' ? 'translateX(34px)' : 'translateX(0px)',
+                    }}
+                  />
                   {(
                     [
                       { key: 'list', label: 'List view', Icon: List },
@@ -739,19 +767,11 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                         title={label}
                         aria-label={label}
                         aria-pressed={active}
-                        className={`relative flex h-[30px] w-[34px] items-center justify-center rounded-full transition-colors duration-200 ${
+                        className={`relative z-10 flex h-[30px] w-[34px] shrink-0 items-center justify-center rounded-full transition-colors duration-200 ${
                           active ? 'text-[#0f0f0f]' : 'text-[#8c8c8c] hover:text-white'
                         }`}
                       >
-                        {active && (
-                          <motion.span
-                            layoutId={`${pillGroupId}-ep-view-pill`}
-                            className="absolute inset-0 rounded-full bg-white"
-                            transition={{ type: 'spring', bounce: 0.18, duration: 0.4 }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <Icon className="relative z-10 h-4 w-4" strokeWidth={2.25} />
+                        <Icon className="h-4 w-4" strokeWidth={2.25} />
                       </button>
                     );
                   })}
@@ -759,18 +779,20 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
               </div>
             </div>
 
+            <div className="min-h-[240px]">
             {episodesLoading ? (
-              <div className="py-12 flex items-center justify-center gap-2 text-xs text-[#b3b3b3]">
+              <div className="min-h-[240px] flex items-center justify-center gap-2 text-xs text-[#b3b3b3]">
                 <Loader2 className="w-5 h-5 animate-spin text-[#e50914]" />
                 <span>Loading episodes...</span>
               </div>
             ) : filteredEpisodes.length === 0 ? (
-              <div className="py-12 text-center">
+              <div className="min-h-[240px] flex items-center justify-center text-center">
                 <p className="text-sm text-[#8c8c8c]">No episodes found for this selection.</p>
               </div>
             ) : viewMode === 'card' ? (
-              /* Original Movy Card View (HorizontalRail of large 16:9 gradient cards) */
-              <HorizontalRail ariaLabel="Episodes" gap={12} bleed insideContainer>
+              /* Card View aligned symmetrically to layout-container */
+              <div className="-mx-4 md:-mx-8 xl:-mx-12">
+                <HorizontalRail ariaLabel="Episodes" gap={12}>
                 {filteredEpisodes.map((ep) => {
                   const formattedRuntime = formatMinutesShort(ep.runtime);
                   const epRating =
@@ -880,14 +902,15 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                     </div>
                   );
                 })}
-              </HorizontalRail>
+                </HorizontalRail>
+              </div>
             ) : (
-              /* Original Movy List View (Scrollable rows + mobile accordion + Load More) */
+              /* List View (Visible slim scrollbar, seamless boundary scroll, zero floating overlap) */
               <div className="space-y-4">
                 <div className="relative">
                   <div
                     ref={epListScrollRef}
-                    className="no-scrollbar flex max-h-[min(32rem,58dvh)] lg:max-h-[40rem] flex-col gap-2 overflow-y-scroll pb-9"
+                    className="scrollbar-styles [scrollbar-gutter:stable] flex max-h-[min(32rem,58dvh)] lg:max-h-[40rem] flex-col gap-2 overflow-y-auto overscroll-y-auto pr-1"
                   >
                     {visibleListEpisodes.map((ep) => {
                       const epKey = `${ep.id}-${ep.episodeNumber}`;
@@ -976,7 +999,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                             isMobileOpen ? 'bg-[#212121]' : ''
                           }`}
                         >
-                          <div className="flex items-center gap-3 p-2.5 md:gap-5 md:p-3 md:pl-2">
+                          <div className="flex min-h-[84px] md:min-h-[120px] items-center gap-3 p-2.5 md:gap-5 md:p-3 md:pl-2">
                             {/* Mobile Header Row (Accordion Toggle) */}
                             <button
                               type="button"
@@ -1019,7 +1042,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                               className="hidden min-w-0 flex-1 items-center gap-4 rounded-[8px] text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white md:flex"
                             >
                               <span
-                                className="w-9 shrink-0 text-center text-[22px] font-semibold tabular-nums text-[#8c8c8c] transition-colors duration-200 group-hover:text-[#f2f2f2]"
+                                className="w-11 shrink-0 text-center text-[22px] font-semibold tabular-nums text-[#8c8c8c] transition-colors duration-200 group-hover:text-[#f2f2f2]"
                                 aria-hidden="true"
                               >
                                 {ep.episodeNumber}
@@ -1115,17 +1138,11 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                     })}
                   </div>
 
-                  {listCanScroll && (
-                    <p className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-gradient-to-t from-[#0f0f0f] from-35% to-transparent pb-1 pt-8 text-[12px] text-[#8c8c8c]">
-                      {listNearBottom ? (
-                        <ChevronUp className="h-3.5 w-3.5" strokeWidth={2} />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
-                      )}
-                      <span>
-                        {listNearBottom ? 'Scroll up for more' : 'Scroll down for more'}
-                      </span>
-                    </p>
+                  {listCanScroll && !listNearBottom && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#0f0f0f] to-transparent"
+                    />
                   )}
                 </div>
 
@@ -1142,6 +1159,7 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                 )}
               </div>
             )}
+            </div>
           </section>
         )}
 

@@ -415,7 +415,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                 className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-semibold text-white transition"
               >
                 <History className="w-3.5 h-3.5" />
-                <span>Queue ({downloads.length})</span>
+                <span>Downloads ({downloads.length})</span>
               </button>
             )}
             <button

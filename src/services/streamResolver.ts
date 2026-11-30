@@ -478,43 +478,82 @@ export async function fetchLiveSubtitles(
   signal?: AbortSignal,
 ): Promise<SubtitleTrack[]> {
   if (!idOrImdb) return [];
-  try {
-    let url = `${SUBTITLES_API_URL}/search?id=${encodeURIComponent(String(idOrImdb))}`;
-    if (mediaType !== 'movie') {
-      url += `&season=${seasonNumber}&episode=${episodeNumber}`;
+  const rawId = String(idOrImdb).trim();
+  const vdrkId = /^\d+$/.test(rawId) ? rawId : '';
+
+  const vidystTask = (async (): Promise<SubtitleTrack[]> => {
+    try {
+      let url = `${SUBTITLES_API_URL}/search?id=${encodeURIComponent(rawId)}`;
+      if (mediaType !== 'movie') {
+        url += `&season=${seasonNumber}&episode=${episodeNumber}`;
+      }
+      const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(3500) });
+      if (!res.ok) return [];
+      const data = await parseJsonResponse<
+        {
+          id?: string;
+          url?: string;
+          display?: string;
+          language?: string;
+          flagUrl?: string;
+          format?: string;
+        }[]
+      >(res);
+      return (data || [])
+        .filter((d) => Boolean(d.url))
+        .map((d, idx) => {
+          const flagMatch = d.flagUrl?.match(/flagsapi\.com\/([A-Za-z]{2})\//i);
+          const mappedFlag = flagMatch ? flagSvgUrl(flagMatch[1]) : d.flagUrl;
+          const fmt = (d.format || '').toLowerCase();
+          return {
+            id: d.id || `sub-${idx}`,
+            language: d.display || d.language || 'Subtitle',
+            langCode: (d.language || 'en').slice(0, 2).toLowerCase(),
+            url: d.url || '',
+            type: fmt === 'vtt' || (d.url || '').toLowerCase().includes('.vtt') ? 'vtt' : 'srt',
+            flagUrl: mappedFlag,
+            server: 'opensubtitles' as const,
+          };
+        });
+    } catch {
+      return [];
     }
-    const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(4500) });
-    if (!res.ok) return [];
-    const data = await parseJsonResponse<
-      {
-        id?: string;
-        url?: string;
-        display?: string;
-        language?: string;
-        flagUrl?: string;
-        format?: string;
-      }[]
-    >(res);
-    const mapped: SubtitleTrack[] = (data || [])
-      .filter((d) => Boolean(d.url))
-      .map((d, idx) => {
-        const flagMatch = d.flagUrl?.match(/flagsapi\.com\/([A-Za-z]{2})\//i);
-        const mappedFlag = flagMatch ? flagSvgUrl(flagMatch[1]) : d.flagUrl;
-        const fmt = (d.format || '').toLowerCase();
-        return {
-          id: d.id || `sub-${idx}`,
-          language: d.display || d.language || 'Subtitle',
-          langCode: (d.language || 'en').slice(0, 2).toLowerCase(),
-          url: d.url || '',
-          type: fmt === 'vtt' || (d.url || '').toLowerCase().includes('.vtt') ? 'vtt' : 'srt',
-          flagUrl: mappedFlag,
-          server: 'opensubtitles',
-        };
-      });
-    return filterEnglishSubtitles(mapped);
-  } catch {
-    return [];
+  })();
+
+  const vdrkTask = (async (): Promise<SubtitleTrack[]> => {
+    if (!vdrkId) return [];
+    try {
+      const url =
+        mediaType === 'movie'
+          ? `https://sub.vdrk.site/v2/movie/${encodeURIComponent(vdrkId)}`
+          : `https://sub.vdrk.site/v2/tv/${encodeURIComponent(vdrkId)}/${seasonNumber}/${episodeNumber}`;
+      const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(3500) });
+      if (!res.ok) return [];
+      const list = await parseJsonResponse<{ label?: string; file?: string }[]>(res);
+      return (Array.isArray(list) ? list : [])
+        .filter((tr) => Boolean(tr?.file))
+        .map((tr, idx) => ({
+          id: `vdrk-client-${idx}`,
+          language: tr.label || 'English',
+          langCode: (tr.label || '').toLowerCase().includes('english') ? 'en' : 'und',
+          url: tr.file || '',
+          type: (tr.file || '').toLowerCase().includes('.vtt') ? ('vtt' as const) : ('srt' as const),
+          server: 'opensubtitles' as const,
+        }));
+    } catch {
+      return [];
+    }
+  })();
+
+  const [vidystTracks, vdrkTracks] = await Promise.all([vidystTask, vdrkTask]);
+  const seen = new Set<string>();
+  const combined: SubtitleTrack[] = [];
+  for (const track of filterEnglishSubtitles([...vidystTracks, ...vdrkTracks])) {
+    if (!track.url || seen.has(track.url)) continue;
+    seen.add(track.url);
+    combined.push(track);
   }
+  return combined;
 }
 
 // Keep signature compatibility for DownloadModal & other callers

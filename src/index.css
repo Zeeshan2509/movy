@@ -35,6 +35,7 @@
     color: var(--ink-100);
     font-family: var(--font-body);
     color-scheme: dark;
+    scrollbar-gutter: stable;
     overscroll-behavior: none;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;

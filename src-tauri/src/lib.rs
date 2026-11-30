@@ -27,6 +27,14 @@ const VIDROCK_AES_KEY: [u8; 32] = [
 const VIDORA_PLAYER_KEY: &str = "3a67e8866ae1d2bb9e81fe7f73315a56eb3bdf5e3e755c7554c8be6910aa6b13";
 
 static PROXY_PORT: OnceLock<u16> = OnceLock::new();
+static SHORT_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static MEDIA_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static DOWNLOAD_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static RESOLVE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, serde_json::Value)>>> = OnceLock::new();
+static ANIME_CACHE: OnceLock<Mutex<HashMap<String, (Instant, serde_json::Value)>>> = OnceLock::new();
+
+const STREAM_CACHE_TTL_SECS: u64 = 240;
+const STREAM_CACHE_MAX_ENTRIES: usize = 64;
 
 #[derive(Default)]
 struct DownloadCancelState {
@@ -217,11 +225,112 @@ struct VidoraSubtitlesResponse {
     tracks: Option<Vec<VidoraSubtitleEntry>>,
 }
 
-fn make_agent(timeout_secs: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(5)
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
+#[derive(Deserialize)]
+struct VidzeeResponse {
+    url: Option<String>,
+    language: Option<String>,
+    headers: Option<HashMap<String, String>>,
+}
+
+#[derive(Deserialize)]
+struct VdrkSubtitleEntry {
+    label: Option<String>,
+    file: Option<String>,
+}
+
+fn short_agent() -> &'static ureq::Agent {
+    SHORT_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .redirects(5)
+            .timeout_connect(Duration::from_millis(2500))
+            .timeout(Duration::from_millis(3600))
+            .build()
+    })
+}
+
+fn media_agent() -> &'static ureq::Agent {
+    MEDIA_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .redirects(5)
+            .timeout_connect(Duration::from_secs(4))
+            .timeout(Duration::from_secs(20))
+            .build()
+    })
+}
+
+fn download_agent() -> &'static ureq::Agent {
+    DOWNLOAD_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .redirects(5)
+            .timeout_connect(Duration::from_secs(6))
+            .timeout(Duration::from_secs(60))
+            .build()
+    })
+}
+
+fn cache_get(
+    store: &OnceLock<Mutex<HashMap<String, (Instant, serde_json::Value)>>>,
+    key: &str,
+) -> Option<serde_json::Value> {
+    let map = store.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().ok()?;
+    if let Some((created, val)) = guard.get(key) {
+        if created.elapsed() < Duration::from_secs(STREAM_CACHE_TTL_SECS) {
+            return Some(val.clone());
+        }
+        guard.remove(key);
+    }
+    None
+}
+
+fn cache_set(
+    store: &OnceLock<Mutex<HashMap<String, (Instant, serde_json::Value)>>>,
+    key: String,
+    val: serde_json::Value,
+) {
+    let map = store.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        if guard.len() >= STREAM_CACHE_MAX_ENTRIES {
+            if let Some(oldest) = guard.iter().min_by_key(|(_, (t, _))| *t).map(|(k, _)| k.clone()) {
+                guard.remove(&oldest);
+            }
+        }
+        guard.insert(key, (Instant::now(), val));
+    }
+}
+
+fn verify_stream_reachable(url: &str, is_hls: bool, referer: &str, origin: Option<&str>) -> bool {
+    let agent = short_agent();
+    if is_hls {
+        let mut req = agent
+            .get(url)
+            .set("User-Agent", BROWSER_UA)
+            .set("Referer", referer);
+        if let Some(orig) = origin {
+            req = req.set("Origin", orig);
+        }
+        let Ok(resp) = req.call() else {
+            return false;
+        };
+        if resp.status() >= 400 {
+            return false;
+        }
+        return resp
+            .into_string()
+            .map(|body| body.contains("#EXTM3U"))
+            .unwrap_or(false);
+    }
+
+    let Ok(resp) = agent
+        .get(url)
+        .set("User-Agent", BROWSER_UA)
+        .set("Referer", referer)
+        .set("Range", "bytes=0-0")
+        .call()
+    else {
+        return false;
+    };
+    resp.status() < 400
 }
 
 fn encode_uri_component(s: &str) -> String {
@@ -403,6 +512,82 @@ fn sanitize_slug(s: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+fn resolve_single_buzz_server(
+    host: &str,
+    base_host: &Url,
+    embed_url: &str,
+    cookie_pair: &str,
+    token: &str,
+    host_prefix: &str,
+    srv: &BuzzServerEntry,
+    idx: usize,
+) -> Option<ResolvedServer> {
+    let srv_ref = srv.server_ref()?;
+    let mut play_url = format!(
+        "{host}/pl/api.php?a=play&ref={}",
+        encode_uri_component(srv_ref)
+    );
+    if !token.is_empty() {
+        play_url.push_str("&t=");
+        play_url.push_str(&encode_uri_component(token));
+    }
+
+    let mut play_req = short_agent()
+        .get(&play_url)
+        .set("User-Agent", BROWSER_UA)
+        .set("Referer", embed_url)
+        .set("X-Requested-With", "XMLHttpRequest");
+    if !cookie_pair.is_empty() {
+        play_req = play_req.set("Cookie", cookie_pair);
+    }
+    let play_resp = play_req.call().ok()?;
+    let play_json: BuzzPlayResponse = play_resp.into_json().ok()?;
+    let raw_stream_url = play_json.url?;
+    let abs_stream_url = base_host.join(&raw_stream_url).ok()?.to_string();
+
+    let is_hls = play_json.kind.as_deref() == Some("hls")
+        || abs_stream_url.contains(".m3u8")
+        || abs_stream_url.contains("/_stream");
+
+    if !verify_stream_reachable(&abs_stream_url, is_hls, embed_url, None) {
+        return None;
+    }
+
+    let (name, note, default_flag) =
+        clean_buzz_server_name(srv.name.as_deref(), srv.lang.as_deref(), idx);
+    let flag_code = srv
+        .flag
+        .clone()
+        .filter(|f| !f.trim().is_empty())
+        .unwrap_or(default_flag);
+    let tag = format!("{host_prefix}-{}-{idx}", sanitize_slug(&name));
+    let proxied_url = if is_hls {
+        build_hls_proxy_url(&abs_stream_url, embed_url)
+    } else {
+        build_seg_proxy_url(&abs_stream_url, embed_url)
+    };
+
+    Some(ResolvedServer {
+        id: tag.clone(),
+        name: name.clone(),
+        tag: tag.clone(),
+        note: note.clone(),
+        flag_code: flag_code.clone(),
+        raw_stream_url: abs_stream_url,
+        sources: vec![ResolvedSource {
+            id: format!("{tag}-auto"),
+            label: format!("{name} · Auto"),
+            quality: "Auto".to_string(),
+            kind: if is_hls { "hls" } else { "mp4" }.to_string(),
+            url: proxied_url,
+            note: Some(note),
+            server_name: name,
+            server_tag: tag,
+            flag_code,
+        }],
+    })
+}
+
 fn resolve_from_buzz_host(
     host: &str,
     media_type: &str,
@@ -417,9 +602,8 @@ fn resolve_from_buzz_host(
         format!("/embed/movie/{encoded_id}")
     };
     let embed_url = format!("{host}{embed_path}");
-    let agent = make_agent(7);
 
-    let (cookie_pair, html) = match agent
+    let (cookie_pair, html) = match short_agent()
         .get(&embed_url)
         .set("User-Agent", BROWSER_UA)
         .set("Referer", "https://www.2embed.cc/")
@@ -454,7 +638,7 @@ fn resolve_from_buzz_host(
     };
 
     let token = q_data.t.clone().unwrap_or_default();
-    let mut servers = q_data
+    let ssr_servers = q_data
         .ssr
         .as_ref()
         .and_then(|s| s.servers.as_ref())
@@ -471,76 +655,8 @@ fn resolve_from_buzz_host(
         })
         .unwrap_or_default();
 
-    let need_more = servers.is_empty()
+    let need_more = ssr_servers.is_empty()
         || q_data.ssr.as_ref().and_then(|s| s.more).unwrap_or(false);
-
-    if need_more {
-        let q_type = q_data
-            .media_type
-            .clone()
-            .unwrap_or_else(|| media_type.to_string());
-        let q_id = match &q_data.id {
-            Some(serde_json::Value::String(s)) if !s.is_empty() => s.clone(),
-            Some(serde_json::Value::Number(n)) => n.to_string(),
-            _ => lookup_id.to_string(),
-        };
-        let q_s = q_data.s.unwrap_or(if media_type == "tv" { season } else { 0 });
-        let q_e = q_data
-            .e
-            .unwrap_or(if media_type == "tv" { episode } else { 0 });
-
-        let mut sources_url = format!(
-            "{host}/pl/api.php?a=sources&type={}&id={}&s={q_s}&e={q_e}&pf=1",
-            encode_uri_component(&q_type),
-            encode_uri_component(&q_id)
-        );
-        if !token.is_empty() {
-            sources_url.push_str("&t=");
-            sources_url.push_str(&encode_uri_component(&token));
-        }
-
-        let mut src_req = agent
-            .get(&sources_url)
-            .set("User-Agent", BROWSER_UA)
-            .set("Referer", &embed_url)
-            .set("X-Requested-With", "XMLHttpRequest");
-        if !cookie_pair.is_empty() {
-            src_req = src_req.set("Cookie", &cookie_pair);
-        }
-
-        if let Ok(src_resp) = src_req.call() {
-            if let Ok(src_json) = src_resp.into_json::<BuzzSourcesResponse>() {
-                if let Some(extra) = src_json.servers {
-                    if !extra.is_empty() {
-                        let mut seen = HashSet::new();
-                        for s in &servers {
-                            let k = format!(
-                                "{}|{}",
-                                s.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
-                                s.lang.as_deref().unwrap_or("").trim().to_ascii_lowercase()
-                            );
-                            seen.insert(k);
-                        }
-                        for entry in extra {
-                            let k = format!(
-                                "{}|{}",
-                                entry.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
-                                entry.lang.as_deref().unwrap_or("").trim().to_ascii_lowercase()
-                            );
-                            if entry.server_ref().is_some() && !seen.contains(&k) {
-                                seen.insert(k);
-                                servers.push(entry);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if servers.is_empty() {
-        return Vec::new();
-    }
 
     let base_host = match Url::parse(host) {
         Ok(u) => u,
@@ -548,102 +664,144 @@ fn resolve_from_buzz_host(
     };
     let host_prefix = if host.contains("videm") { "videm" } else { "buzz" };
 
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = servers
+    // Resolve SSR servers concurrently with any extra a=sources fetch
+    let (mut ssr_resolved, extra_resolved) = std::thread::scope(|scope| {
+        let ssr_handles: Vec<_> = ssr_servers
             .iter()
             .enumerate()
             .map(|(idx, srv)| {
-                let embed_url = embed_url.clone();
-                let token = token.clone();
-                let base_host = base_host.clone();
-                let cookie_pair = cookie_pair.clone();
-                scope.spawn(move || -> Option<ResolvedServer> {
-                    let srv_ref = srv.server_ref()?;
-                    let mut play_url = format!(
-                        "{host}/pl/api.php?a=play&ref={}",
-                        encode_uri_component(srv_ref)
-                    );
-                    if !token.is_empty() {
-                        play_url.push_str("&t=");
-                        play_url.push_str(&encode_uri_component(&token));
-                    }
-
-                    let thread_agent = make_agent(6);
-                    let mut play_req = thread_agent
-                        .get(&play_url)
-                        .set("User-Agent", BROWSER_UA)
-                        .set("Referer", &embed_url)
-                        .set("X-Requested-With", "XMLHttpRequest");
-                    if !cookie_pair.is_empty() {
-                        play_req = play_req.set("Cookie", &cookie_pair);
-                    }
-                    let play_resp = play_req.call().ok()?;
-                    let play_json: BuzzPlayResponse = play_resp.into_json().ok()?;
-                    let raw_stream_url = play_json.url?;
-                    let abs_stream_url = base_host.join(&raw_stream_url).ok()?.to_string();
-
-                    let is_hls = play_json.kind.as_deref() == Some("hls")
-                        || abs_stream_url.contains(".m3u8")
-                        || abs_stream_url.contains("/_stream");
-
-                    if is_hls {
-                        let check_resp = thread_agent
-                            .get(&abs_stream_url)
-                            .set("User-Agent", BROWSER_UA)
-                            .set("Referer", &embed_url)
-                            .call()
-                            .ok()?;
-                        let body = check_resp.into_string().ok()?;
-                        if !body.contains("#EXTM3U") {
-                            return None;
-                        }
-                    }
-
-                    let (name, note, default_flag) = clean_buzz_server_name(
-                        srv.name.as_deref(),
-                        srv.lang.as_deref(),
+                let embed_url = &embed_url;
+                let cookie_pair = &cookie_pair;
+                let token = &token;
+                let base_host = &base_host;
+                scope.spawn(move || {
+                    resolve_single_buzz_server(
+                        host,
+                        base_host,
+                        embed_url,
+                        cookie_pair,
+                        token,
+                        host_prefix,
+                        srv,
                         idx,
-                    );
-                    let flag_code = srv
-                        .flag
-                        .clone()
-                        .filter(|f| !f.trim().is_empty())
-                        .unwrap_or(default_flag);
-                    let tag = format!("{host_prefix}-{}-{idx}", sanitize_slug(&name));
-                    let proxied_url = if is_hls {
-                        build_hls_proxy_url(&abs_stream_url, &embed_url)
-                    } else {
-                        build_seg_proxy_url(&abs_stream_url, &embed_url)
-                    };
-
-                    Some(ResolvedServer {
-                        id: tag.clone(),
-                        name: name.clone(),
-                        tag: tag.clone(),
-                        note: note.clone(),
-                        flag_code: flag_code.clone(),
-                        raw_stream_url: abs_stream_url,
-                        sources: vec![ResolvedSource {
-                            id: format!("{tag}-auto"),
-                            label: format!("{name} · Auto"),
-                            quality: "Auto".to_string(),
-                            kind: if is_hls { "hls" } else { "mp4" }.to_string(),
-                            url: proxied_url,
-                            note: Some(note),
-                            server_name: name,
-                            server_tag: tag,
-                            flag_code,
-                        }],
-                    })
+                    )
                 })
             })
             .collect();
 
-        handles
+        let extra_handle = scope.spawn(|| -> Vec<ResolvedServer> {
+            if !need_more {
+                return Vec::new();
+            }
+            let q_type = q_data
+                .media_type
+                .clone()
+                .unwrap_or_else(|| media_type.to_string());
+            let q_id = match &q_data.id {
+                Some(serde_json::Value::String(s)) if !s.is_empty() => s.clone(),
+                Some(serde_json::Value::Number(n)) => n.to_string(),
+                _ => lookup_id.to_string(),
+            };
+            let q_s = q_data.s.unwrap_or(if media_type == "tv" { season } else { 0 });
+            let q_e = q_data
+                .e
+                .unwrap_or(if media_type == "tv" { episode } else { 0 });
+
+            let mut sources_url = format!(
+                "{host}/pl/api.php?a=sources&type={}&id={}&s={q_s}&e={q_e}&pf=1",
+                encode_uri_component(&q_type),
+                encode_uri_component(&q_id)
+            );
+            if !token.is_empty() {
+                sources_url.push_str("&t=");
+                sources_url.push_str(&encode_uri_component(&token));
+            }
+
+            let mut src_req = short_agent()
+                .get(&sources_url)
+                .set("User-Agent", BROWSER_UA)
+                .set("Referer", &embed_url)
+                .set("X-Requested-With", "XMLHttpRequest");
+            if !cookie_pair.is_empty() {
+                src_req = src_req.set("Cookie", &cookie_pair);
+            }
+
+            let Ok(src_resp) = src_req.call() else {
+                return Vec::new();
+            };
+            let Ok(src_json) = src_resp.into_json::<BuzzSourcesResponse>() else {
+                return Vec::new();
+            };
+            let Some(extra) = src_json.servers else {
+                return Vec::new();
+            };
+
+            let mut seen = HashSet::new();
+            for s in &ssr_servers {
+                let k = format!(
+                    "{}|{}",
+                    s.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+                    s.lang.as_deref().unwrap_or("").trim().to_ascii_lowercase()
+                );
+                seen.insert(k);
+            }
+
+            let mut unseen = Vec::new();
+            for entry in extra {
+                let k = format!(
+                    "{}|{}",
+                    entry.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+                    entry.lang.as_deref().unwrap_or("").trim().to_ascii_lowercase()
+                );
+                if entry.server_ref().is_some() && seen.insert(k) {
+                    unseen.push(entry);
+                }
+            }
+            if unseen.is_empty() {
+                return Vec::new();
+            }
+
+            let base_idx = ssr_servers.len();
+            std::thread::scope(|inner| {
+                let inner_handles: Vec<_> = unseen
+                    .iter()
+                    .enumerate()
+                    .map(|(i, srv)| {
+                        let embed_url = &embed_url;
+                        let cookie_pair = &cookie_pair;
+                        let token = &token;
+                        let base_host = &base_host;
+                        inner.spawn(move || {
+                            resolve_single_buzz_server(
+                                host,
+                                base_host,
+                                embed_url,
+                                cookie_pair,
+                                token,
+                                host_prefix,
+                                srv,
+                                base_idx + i,
+                            )
+                        })
+                    })
+                    .collect();
+                inner_handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok().flatten())
+                    .collect()
+            })
+        });
+
+        let ssr_out: Vec<ResolvedServer> = ssr_handles
             .into_iter()
             .filter_map(|h| h.join().ok().flatten())
-            .collect()
-    })
+            .collect();
+        let extra_out = extra_handle.join().unwrap_or_default();
+        (ssr_out, extra_out)
+    });
+
+    ssr_resolved.extend(extra_resolved);
+    ssr_resolved
 }
 
 fn decrypt_vidrock_url(enc: &str) -> Option<String> {
@@ -699,9 +857,8 @@ fn resolve_from_vidrock(
         format!("https://vidrock.net/api/movie/{encoded_id}")
     };
     let referer = "https://vidrock.net/";
-    let agent = make_agent(7);
 
-    let data: HashMap<String, VidrockServerEntry> = match agent
+    let data: HashMap<String, VidrockServerEntry> = match short_agent()
         .get(&api_url)
         .set("User-Agent", BROWSER_UA)
         .set("Referer", referer)
@@ -737,30 +894,8 @@ fn resolve_from_vidrock(
                         || raw_url.contains(".m3u8")
                         || raw_url.contains("/hls");
 
-                    let thread_agent = make_agent(6);
-                    if is_hls {
-                        let check = thread_agent
-                            .get(&raw_url)
-                            .set("User-Agent", BROWSER_UA)
-                            .set("Referer", referer)
-                            .set("Origin", "https://vidrock.net")
-                            .call()
-                            .ok()?;
-                        let body = check.into_string().ok()?;
-                        if !body.contains("#EXTM3U") {
-                            return None;
-                        }
-                    } else {
-                        let check = thread_agent
-                            .get(&raw_url)
-                            .set("User-Agent", BROWSER_UA)
-                            .set("Referer", referer)
-                            .set("Range", "bytes=0-0")
-                            .call()
-                            .ok()?;
-                        if check.status() >= 400 {
-                            return None;
-                        }
+                    if !verify_stream_reachable(&raw_url, is_hls, referer, Some("https://vidrock.net")) {
+                        return None;
                     }
 
                     let lang = entry.language.as_deref().unwrap_or("").trim();
@@ -822,9 +957,8 @@ fn resolve_from_vidora(
         format!("https://moviesapi.to/api/vidora/v1/movie/{encoded_id}")
     };
     let referer = "https://moviesapi.to/";
-    let agent = make_agent(7);
 
-    let data: VidoraResolveResponse = match agent
+    let data: VidoraResolveResponse = match short_agent()
         .get(&api_url)
         .set("User-Agent", BROWSER_UA)
         .set("x-player-key", VIDORA_PLAYER_KEY)
@@ -854,18 +988,8 @@ fn resolve_from_vidora(
                 scope.spawn(move || -> Option<ResolvedServer> {
                     let raw_url = src.url.filter(|u| is_allowed_http_url(u))?;
                     let is_hls = raw_url.contains(".m3u8") || !raw_url.contains(".mp4");
-                    let thread_agent = make_agent(6);
-                    if is_hls {
-                        let check = thread_agent
-                            .get(&raw_url)
-                            .set("User-Agent", BROWSER_UA)
-                            .set("Referer", referer)
-                            .call()
-                            .ok()?;
-                        let body = check.into_string().ok()?;
-                        if !body.contains("#EXTM3U") {
-                            return None;
-                        }
+                    if !verify_stream_reachable(&raw_url, is_hls, referer, None) {
+                        return None;
                     }
 
                     let server_name = if idx == 0 {
@@ -910,6 +1034,118 @@ fn resolve_from_vidora(
     })
 }
 
+fn resolve_from_vidzee(
+    media_type: &str,
+    lookup_id: &str,
+    season: u32,
+    episode: u32,
+) -> Vec<ResolvedServer> {
+    if lookup_id.is_empty() {
+        return Vec::new();
+    }
+    let servers: [(&str, &str); 4] = [
+        ("dcloud", "Cloud"),
+        ("tik", "Tik"),
+        ("v6:English", "VidZee EN"),
+        ("v6:Hindi", "VidZee HI"),
+    ];
+    let encoded_id = encode_uri_component(lookup_id);
+    let base_path = if media_type == "tv" {
+        format!("/streams/tv/{encoded_id}/{season}/{episode}")
+    } else {
+        format!("/streams/movie/{encoded_id}")
+    };
+    let referer = "https://player.vidzee.wtf/";
+    let origin = "https://player.vidzee.wtf";
+
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = servers
+            .iter()
+            .enumerate()
+            .map(|(idx, (sr, label))| {
+                let base_path = &base_path;
+                scope.spawn(move || -> Option<ResolvedServer> {
+                    let api_url = format!(
+                        "https://core.vidzee.wtf{base_path}?s={}&e=0",
+                        encode_uri_component(sr)
+                    );
+                    let resp = short_agent()
+                        .get(&api_url)
+                        .set("User-Agent", BROWSER_UA)
+                        .set("Referer", referer)
+                        .set("Origin", origin)
+                        .call()
+                        .ok()?;
+                    let data: VidzeeResponse = resp.into_json().ok()?;
+                    let raw_url = data.url?.trim().to_string();
+                    if !is_allowed_http_url(&raw_url) {
+                        return None;
+                    }
+                    let is_hls = raw_url.contains(".m3u8") || !raw_url.contains(".mp4");
+                    let custom_referer = data
+                        .headers
+                        .as_ref()
+                        .and_then(|h| h.get("Referer").or_else(|| h.get("referer")))
+                        .map(|s| s.as_str())
+                        .unwrap_or(referer);
+
+                    if !verify_stream_reachable(&raw_url, is_hls, custom_referer, Some(origin)) {
+                        return None;
+                    }
+
+                    let lang_raw = data.language.as_deref().unwrap_or("").trim();
+                    let is_auto = lang_raw.is_empty()
+                        || lang_raw.eq_ignore_ascii_case("auto")
+                        || lang_raw.eq_ignore_ascii_case("unknown");
+                    let note = if is_auto {
+                        if sr.contains("Hindi") {
+                            "Hindi audio".to_string()
+                        } else {
+                            "Original audio".to_string()
+                        }
+                    } else if lang_raw.to_ascii_lowercase().contains("audio") {
+                        lang_raw.to_string()
+                    } else {
+                        format!("{lang_raw} audio")
+                    };
+                    let flag_code = normalize_vidrock_flag(None, &note);
+                    let tag = format!("vidzee-{}-{idx}", sanitize_slug(sr));
+                    let proxied_url = if is_hls {
+                        build_hls_proxy_url(&raw_url, custom_referer)
+                    } else {
+                        build_seg_proxy_url(&raw_url, custom_referer)
+                    };
+
+                    Some(ResolvedServer {
+                        id: tag.clone(),
+                        name: (*label).to_string(),
+                        tag: tag.clone(),
+                        note: note.clone(),
+                        flag_code: flag_code.clone(),
+                        raw_stream_url: raw_url,
+                        sources: vec![ResolvedSource {
+                            id: format!("{tag}-auto"),
+                            label: format!("{label} · Auto"),
+                            quality: "Auto".to_string(),
+                            kind: if is_hls { "hls" } else { "mp4" }.to_string(),
+                            url: proxied_url,
+                            note: Some(note),
+                            server_name: (*label).to_string(),
+                            server_tag: tag,
+                            flag_code,
+                        }],
+                    })
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    })
+}
+
 fn fetch_vidora_subtitles(
     media_type: &str,
     lookup_id: &str,
@@ -925,8 +1161,7 @@ fn fetch_vidora_subtitles(
     } else {
         format!("https://moviesapi.to/api/vidora/v1/subtitles/movie/{encoded_id}")
     };
-    let agent = make_agent(5);
-    let data: VidoraSubtitlesResponse = match agent
+    let data: VidoraSubtitlesResponse = match short_agent()
         .get(&sub_url)
         .set("User-Agent", BROWSER_UA)
         .set("x-player-key", VIDORA_PLAYER_KEY)
@@ -979,6 +1214,59 @@ fn fetch_vidora_subtitles(
             url: build_seg_proxy_url(&abs_str, "https://moviesapi.to/"),
             track_type: track_type.to_string(),
             server: "stream".to_string(),
+        });
+    }
+    tracks
+}
+
+fn fetch_vdrk_subtitles(
+    media_type: &str,
+    tmdb_id: &str,
+    season: u32,
+    episode: u32,
+) -> Vec<AnimeSubtitleTrack> {
+    if tmdb_id.is_empty() {
+        return Vec::new();
+    }
+    let encoded_id = encode_uri_component(tmdb_id);
+    let url = if media_type == "tv" {
+        format!("https://sub.vdrk.site/v2/tv/{encoded_id}/{season}/{episode}")
+    } else {
+        format!("https://sub.vdrk.site/v2/movie/{encoded_id}")
+    };
+    let list: Vec<VdrkSubtitleEntry> = match short_agent()
+        .get(&url)
+        .set("User-Agent", BROWSER_UA)
+        .call()
+    {
+        Ok(resp) => resp.into_json().unwrap_or_default(),
+        Err(_) => return Vec::new(),
+    };
+    let mut tracks = Vec::new();
+    for tr in list {
+        let Some(file_url) = tr.file.filter(|f| is_allowed_http_url(f)) else {
+            continue;
+        };
+        let label = tr.label.unwrap_or_default().trim().to_string();
+        if !label.to_ascii_lowercase().contains("english") {
+            continue;
+        }
+        let track_type = if file_url.to_ascii_lowercase().contains(".vtt") {
+            "vtt"
+        } else {
+            "srt"
+        };
+        tracks.push(AnimeSubtitleTrack {
+            id: format!("vdrk-sub-{}", tracks.len()),
+            language: if label.is_empty() {
+                "English".to_string()
+            } else {
+                label
+            },
+            lang_code: "en".to_string(),
+            url: file_url,
+            track_type: track_type.to_string(),
+            server: "opensubtitles".to_string(),
         });
     }
     tracks
@@ -1155,68 +1443,72 @@ fn handle_resolve_request(request: tiny_http::Request, query: &HashMap<String, S
         return;
     }
 
+    let cache_key = format!("{media_type}:{tmdb_id}:{imdb_id}:{season}:{episode}");
+    if let Some(cached) = cache_get(&RESOLVE_CACHE, &cache_key) {
+        respond_json(request, 200, &cached);
+        return;
+    }
+
     let primary_id = id_candidates[0];
-    let try_candidates = |resolver: fn(&str, &str, u32, u32) -> Vec<ResolvedServer>| -> Vec<ResolvedServer> {
-        for lookup_id in &id_candidates {
-            let list = resolver(media_type, lookup_id, season, episode);
-            if !list.is_empty() {
-                return list;
-            }
-        }
-        Vec::new()
-    };
+    let tmdb_lookup = if !tmdb_id.is_empty() { tmdb_id } else { primary_id };
 
-    let (buzz_list, videm_list, vidrock_list, vidora_list, subtitles) = std::thread::scope(|scope| {
-        let h_buzz = scope.spawn(|| {
-            for lookup_id in &id_candidates {
-                let list = resolve_from_buzz_host(
-                    "https://vidsrc.buzz",
-                    media_type,
-                    lookup_id,
-                    season,
-                    episode,
-                );
-                if !list.is_empty() {
-                    return list;
+    let (vidrock_list, vidzee_list, vidora_list, buzz_list, vidora_subs, vdrk_subs) =
+        std::thread::scope(|scope| {
+            let h_vidrock =
+                scope.spawn(|| resolve_from_vidrock(media_type, tmdb_lookup, season, episode));
+            let h_vidzee =
+                scope.spawn(|| resolve_from_vidzee(media_type, tmdb_lookup, season, episode));
+            let h_vidora =
+                scope.spawn(|| resolve_from_vidora(media_type, tmdb_lookup, season, episode));
+            let h_buzz = scope.spawn(|| {
+                for lookup_id in &id_candidates {
+                    let list = resolve_from_buzz_host(
+                        "https://vidsrc.buzz",
+                        media_type,
+                        lookup_id,
+                        season,
+                        episode,
+                    );
+                    if !list.is_empty() {
+                        return list;
+                    }
                 }
-            }
-            Vec::new()
-        });
-        let h_videm = scope.spawn(|| {
-            for lookup_id in &id_candidates {
-                let list = resolve_from_buzz_host(
-                    "https://videm.buzz",
-                    media_type,
-                    lookup_id,
-                    season,
-                    episode,
-                );
-                if !list.is_empty() {
-                    return list;
+                for lookup_id in &id_candidates {
+                    let list = resolve_from_buzz_host(
+                        "https://videm.buzz",
+                        media_type,
+                        lookup_id,
+                        season,
+                        episode,
+                    );
+                    if !list.is_empty() {
+                        return list;
+                    }
                 }
-            }
-            Vec::new()
-        });
-        let h_vidrock = scope.spawn(|| try_candidates(resolve_from_vidrock));
-        let h_vidora = scope.spawn(|| try_candidates(resolve_from_vidora));
-        let h_subs = scope.spawn(|| fetch_vidora_subtitles(media_type, primary_id, season, episode));
+                Vec::new()
+            });
+            let h_subs =
+                scope.spawn(|| fetch_vidora_subtitles(media_type, primary_id, season, episode));
+            let h_vdrk =
+                scope.spawn(|| fetch_vdrk_subtitles(media_type, tmdb_lookup, season, episode));
 
-        (
-            h_buzz.join().unwrap_or_default(),
-            h_videm.join().unwrap_or_default(),
-            h_vidrock.join().unwrap_or_default(),
-            h_vidora.join().unwrap_or_default(),
-            h_subs.join().unwrap_or_default(),
-        )
-    });
+            (
+                h_vidrock.join().unwrap_or_default(),
+                h_vidzee.join().unwrap_or_default(),
+                h_vidora.join().unwrap_or_default(),
+                h_buzz.join().unwrap_or_default(),
+                h_subs.join().unwrap_or_default(),
+                h_vdrk.join().unwrap_or_default(),
+            )
+        });
 
     let mut seen_stream_urls = HashSet::new();
     let mut servers = Vec::new();
-    for srv in buzz_list
+    for srv in vidrock_list
         .into_iter()
-        .chain(videm_list)
-        .chain(vidrock_list)
+        .chain(vidzee_list)
         .chain(vidora_list)
+        .chain(buzz_list)
     {
         if !srv.raw_stream_url.is_empty() && !seen_stream_urls.insert(srv.raw_stream_url.clone()) {
             continue;
@@ -1246,11 +1538,19 @@ fn handle_resolve_request(request: tiny_http::Request, query: &HashMap<String, S
         (tier, hls_rank)
     });
 
-    respond_json(
-        request,
-        200,
-        &serde_json::json!({ "servers": servers, "subtitles": subtitles }),
-    );
+    let mut sub_seen = HashSet::new();
+    let mut subtitles = Vec::new();
+    for sub in vidora_subs.into_iter().chain(vdrk_subs) {
+        if !sub.url.is_empty() && sub_seen.insert(sub.url.clone()) {
+            subtitles.push(sub);
+        }
+    }
+
+    let payload = serde_json::json!({ "servers": servers, "subtitles": subtitles });
+    if !servers.is_empty() {
+        cache_set(&RESOLVE_CACHE, cache_key, payload.clone());
+    }
+    respond_json(request, 200, &payload);
 }
 
 fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, String>) {
@@ -1274,12 +1574,17 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
         return;
     }
 
-    let agent = make_agent(6);
+    let cache_key = format!("{server_ids}:{audio}");
+    if let Some(cached) = cache_get(&ANIME_CACHE, &cache_key) {
+        respond_json(request, 200, &cached);
+        return;
+    }
+
     let srv_url = format!(
         "https://anime.vidy.st/api/servers?ids={}",
         encode_uri_component(server_ids)
     );
-    let srv_json: AnimeServersResponse = match agent.get(&srv_url).call() {
+    let srv_json: AnimeServersResponse = match short_agent().get(&srv_url).call() {
         Ok(r) => match r.into_json() {
             Ok(j) => j,
             Err(_) => {
@@ -1324,16 +1629,16 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
         matching
     };
 
-    let settled: Vec<Option<(ResolvedSource, Vec<AnimeSubtitleTrack>)>> =
+    let settled: Vec<Option<(String, ResolvedSource, Vec<AnimeSubtitleTrack>)>> =
         std::thread::scope(|scope| {
             let handles: Vec<_> = candidates
                 .into_iter()
                 .take(8)
                 .enumerate()
                 .map(|(i, entry)| {
-                    scope.spawn(move || -> Option<(ResolvedSource, Vec<AnimeSubtitleTrack>)> {
+                    scope.spawn(move || -> Option<(String, ResolvedSource, Vec<AnimeSubtitleTrack>)> {
                         let link_id = entry.link_id.as_deref()?;
-                        let t_agent = make_agent(6);
+                        let t_agent = short_agent();
                         let st_url = format!(
                             "https://anime.vidy.st/api/stream?id={}",
                             encode_uri_component(link_id)
@@ -1356,12 +1661,21 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
 
                         if embed_url.contains(".m3u8") || embed_url.contains(".mp4") {
                             let is_hls = embed_url.contains(".m3u8");
+                            if !verify_stream_reachable(
+                                &embed_url,
+                                is_hls,
+                                "https://anime.vidy.st/",
+                                None,
+                            ) {
+                                return None;
+                            }
                             let proxied = if is_hls {
                                 build_hls_proxy_url(&embed_url, "https://anime.vidy.st/")
                             } else {
                                 build_seg_proxy_url(&embed_url, "https://anime.vidy.st/")
                             };
                             return Some((
+                                embed_url,
                                 ResolvedSource {
                                     id: tag.clone(),
                                     label: format!("{srv_label} ({audio_upper})"),
@@ -1377,7 +1691,10 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
                             ));
                         }
 
-                        if embed_url.contains("megaplay") {
+                        if embed_url.contains("megaplay")
+                            || embed_url.contains("vidtube")
+                            || embed_url.contains("/stream/")
+                        {
                             let mp_html = t_agent
                                 .get(&embed_url)
                                 .set("User-Agent", BROWSER_UA)
@@ -1423,7 +1740,11 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
                                 }
                             }
 
-                            if !master_url.is_empty() {
+                            if !master_url.is_empty() && is_allowed_http_url(&master_url) {
+                                let referer = format!("{origin}/");
+                                if !verify_stream_reachable(&master_url, true, &referer, None) {
+                                    return None;
+                                }
                                 let mut tracks = Vec::new();
                                 for tr in src_data.tracks.unwrap_or_default() {
                                     let Some(file_url) = tr.file.filter(|f| !f.is_empty()) else {
@@ -1453,8 +1774,8 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
                                     });
                                 }
 
-                                let referer = format!("{origin}/");
                                 return Some((
+                                    master_url.clone(),
                                     ResolvedSource {
                                         id: tag.clone(),
                                         label: format!("{srv_label} ({audio_upper})"),
@@ -1482,20 +1803,23 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
                 .collect()
         });
 
+    let mut seen_urls = HashSet::new();
     let mut sources = Vec::new();
     let mut subtitles = Vec::new();
     for entry in settled.into_iter().flatten() {
-        sources.push(entry.0);
-        if subtitles.is_empty() && !entry.1.is_empty() {
-            subtitles.extend(entry.1);
+        if seen_urls.insert(entry.0) {
+            sources.push(entry.1);
+        }
+        if subtitles.is_empty() && !entry.2.is_empty() {
+            subtitles.extend(entry.2);
         }
     }
 
-    respond_json(
-        request,
-        200,
-        &serde_json::json!({ "sources": sources, "subtitles": subtitles }),
-    );
+    let payload = serde_json::json!({ "sources": sources, "subtitles": subtitles });
+    if !sources.is_empty() {
+        cache_set(&ANIME_CACHE, cache_key, payload.clone());
+    }
+    respond_json(request, 200, &payload);
 }
 
 fn extract_data_id(html: &str) -> Option<String> {
@@ -1535,8 +1859,7 @@ fn handle_hls_request(request: tiny_http::Request, query: &HashMap<String, Strin
         .and_then(|u| u.host_str().map(|h| format!("{}://{h}", u.scheme())))
         .unwrap_or_else(|| ref_url.clone());
 
-    let agent = make_agent(12);
-    match agent
+    match media_agent()
         .get(target_url)
         .set("User-Agent", BROWSER_UA)
         .set("Referer", &ref_url)
@@ -1621,8 +1944,7 @@ fn handle_seg_request(request: tiny_http::Request, query: &HashMap<String, Strin
         .find(|h| h.field.equiv("Range"))
         .map(|h| h.value.as_str().to_string());
 
-    let agent = make_agent(25);
-    let mut req = agent
+    let mut req = media_agent()
         .get(target_url)
         .set("User-Agent", BROWSER_UA)
         .set("Referer", &ref_url)
@@ -1958,7 +2280,7 @@ fn download_hls_to_disk(
     filename: &str,
     cancel_flag: &AtomicBool,
 ) -> Result<TauriDownloadResult, String> {
-    let agent = make_agent(25);
+    let agent = media_agent();
     let mut playlist_url = initial_url.to_string();
     let mut playlist_text: String;
 
@@ -2085,8 +2407,7 @@ fn download_hls_to_disk(
                         if cancel_flag.load(Ordering::Relaxed) {
                             return Err("Download cancelled".to_string());
                         }
-                        let seg_agent = make_agent(25);
-                        let resp = seg_agent
+                        let resp = media_agent()
                             .get(seg_url)
                             .call()
                             .map_err(|e| format!("Segment failed: {e}"))?;
@@ -2184,8 +2505,7 @@ fn download_direct_to_disk(
 ) -> Result<TauriDownloadResult, String> {
     emit_progress(app, download_id, 5, "Connecting to stream...", 0, None);
 
-    let agent = make_agent(60);
-    let resp = agent
+    let resp = download_agent()
         .get(target_url)
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;

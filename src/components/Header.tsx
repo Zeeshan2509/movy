@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Bookmark, Download, X } from 'lucide-react';
 import { ShaniFlixMark } from '@/src/components/BrandMark';
 import { HeaderSearch } from '@/src/components/HeaderSearch';
@@ -201,7 +201,7 @@ const SearchIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
 );
 
 const NAV_ITEMS: {
-  id: Exclude<NavTab, 'watchlist'>;
+  id: Exclude<NavTab, 'watchlist' | 'downloads'>;
   label: string;
   Icon: React.FC<{ className?: string; size?: number }>;
 }[] = [
@@ -222,18 +222,15 @@ export const Header: React.FC<HeaderProps> = ({
   onPlayMedia,
   onSelectMedia,
 }) => {
-  const layoutGroupId = useId();
-  const { activeDownloads, downloads, overallProgress, setDownloadsOpen } = useDownloadManager();
+  const { activeDownloads, downloads, overallProgress } = useDownloadManager();
   const [scrolled, setScrolled] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true,
   );
-  const [navWidth, setNavWidth] = useState(0);
   const [panelVisible, setPanelVisible] = useState(false);
   const [panelClosing, setPanelClosing] = useState(false);
 
   const desktopNavHostRef = useRef<HTMLElement>(null);
-  const navMeasureRef = useRef<HTMLDivElement>(null);
   const desktopNavLinksRef = useRef<HTMLDivElement>(null);
   const mobileDockRef = useRef<HTMLElement>(null);
   const mobileDockHostRef = useRef<HTMLDivElement>(null);
@@ -250,13 +247,13 @@ export const Header: React.FC<HeaderProps> = ({
   const desktopSearchOpen = searchOpen && isDesktop;
   const mobileSearchOpen = searchOpen && !isDesktop;
 
-  // Delay search dropdown reveal until the 580ms icon glide completes
+  // Reveal search results panel crisply after the 160ms inline crossfade
   useEffect(() => {
     if (!desktopSearchOpen) {
       setPanelVisible(false);
       return;
     }
-    const timer = window.setTimeout(() => setPanelVisible(true), 580);
+    const timer = window.setTimeout(() => setPanelVisible(true), 160);
     return () => window.clearTimeout(timer);
   }, [desktopSearchOpen]);
 
@@ -280,16 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (desktopSearchOpen) return;
-    const measure = () => {
-      const w = navMeasureRef.current?.scrollWidth ?? 0;
-      if (w > 0) setNavWidth(w);
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [desktopSearchOpen]);
+  // Fixed desktop nav width is handled via explicit tab widths so zero re-measurement is needed.
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -332,26 +320,16 @@ export const Header: React.FC<HeaderProps> = ({
   const mobileMarkerStyle = useSlidingMarker('mobile-dock', mobileDockRef, activeTab);
 
   const hasActiveDownloads = activeDownloads.length > 0;
+  const navTabWidths: Record<Exclude<NavTab, 'watchlist' | 'downloads'>, string> = {
+    home: 'w-[82px]',
+    movie: 'w-[90px]',
+    tv: 'w-[86px]',
+    anime: 'w-[84px]',
+  };
   const navLinkBase =
-    'relative z-[1] inline-flex items-center gap-1.5 h-8 px-3 rounded-[8px] text-[13px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2';
+    'relative z-[1] inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-[8px] text-[13px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2';
   const iconBtnClass =
-    'flex items-center justify-center h-8 w-8 rounded-[8px] text-[#b3b3b3] hover:text-white hover:bg-white/[0.06] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2';
-
-  const searchGlyphButton = (
-    <motion.button
-      type="button"
-      layoutId={`search-icon-${layoutGroupId}`}
-      transition={SEARCH_TRANSITION}
-      onClick={() => {
-        if (!desktopSearchOpen) onOpenSearch();
-      }}
-      aria-label="Search"
-      aria-expanded={desktopSearchOpen}
-      className={iconBtnClass}
-    >
-      <SearchIcon size={16} />
-    </motion.button>
-  );
+    'flex items-center justify-center h-8 w-8 rounded-[8px] shrink-0 text-[#b3b3b3] hover:text-white hover:bg-white/[0.06] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2';
 
   return (
     <>
@@ -389,155 +367,166 @@ export const Header: React.FC<HeaderProps> = ({
               <ShaniFlixMark className="shrink-0 h-8 md:h-9 w-auto" />
             </a>
 
-            {/* Right Unified Nav Cluster (Desktop) — Original Movy LayoutGroup glide */}
-            <LayoutGroup id={layoutGroupId}>
-              <nav
-                ref={desktopNavHostRef}
-                className="header-search-cluster relative hidden md:flex items-center h-10 pl-1 pr-1 rounded-[12px] border border-white/[0.08] bg-[#181818] shadow-[0_12px_32px_-14px_rgba(0,0,0,0.85)]"
-                aria-label="Main navigation"
+            {/* Right Unified Nav Cluster (Desktop) — Fixed-width container prevents any icon/tab shift */}
+            <nav
+              ref={desktopNavHostRef}
+              className="header-search-cluster relative hidden md:flex items-center h-10 w-[467px] shrink-0 pl-1 pr-1 rounded-[12px] border border-white/[0.08] bg-[#181818] shadow-[0_12px_32px_-14px_rgba(0,0,0,0.85)]"
+              aria-label="Main navigation"
+            >
+              <div
+                className="relative h-10 w-[348px] shrink-0 overflow-hidden"
               >
-                {desktopSearchOpen ? searchGlyphButton : null}
-
-                <div
-                  ref={navMeasureRef}
-                  className="relative h-10"
-                  style={navWidth ? { width: navWidth } : undefined}
-                >
-                  <AnimatePresence initial={false}>
-                    {desktopSearchOpen ? (
-                      <motion.div
-                        key="search-field"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={SEARCH_TRANSITION}
-                        className="absolute inset-0 z-10 h-10 overflow-hidden flex items-center"
-                      >
-                        <HeaderSearch
-                          onClose={handleCloseSearchAnimated}
-                          panelHostRef={desktopNavHostRef}
-                          panelVisible={panelVisible && !panelClosing}
-                          panelPlacement="below"
-                          autoFocusDelay={40}
-                          onPlay={onPlayMedia}
-                          onSelect={onSelectMedia}
-                        />
-                      </motion.div>
-                    ) : (
-                      <motion.div
-                        key="nav-links"
-                        ref={desktopNavLinksRef}
-                        initial={false}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={SEARCH_TRANSITION}
-                        className="relative flex items-center gap-0.5 h-10 whitespace-nowrap"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-0 top-1 h-8 rounded-[8px] bg-[#353535]"
-                          style={desktopMarkerStyle}
-                        />
-                        {NAV_ITEMS.map(({ id, label, Icon }) => {
-                          const isActive = activeTab === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={() => onSelectTab(id)}
-                              aria-current={isActive ? 'page' : undefined}
-                              data-marker-active={isActive ? 'true' : undefined}
-                              className={`${navLinkBase} ${
-                                isActive
-                                  ? 'text-white font-semibold'
-                                  : 'text-[#b3b3b3] font-medium hover:text-white hover:bg-white/[0.06]'
-                              }`}
-                            >
-                              <Icon size={14} className="shrink-0" />
-                              <span>{label}</span>
-                            </button>
-                          );
-                        })}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-
-                <span
-                  className={`w-px h-4 mx-1.5 shrink-0 bg-white/[0.12] transition-opacity duration-200 ${
-                    desktopSearchOpen ? 'opacity-0' : 'opacity-100'
-                  }`}
-                  aria-hidden="true"
-                />
-
-                {desktopSearchOpen ? (
-                  <button
-                    type="button"
-                    onClick={handleCloseSearchAnimated}
-                    className={`${iconBtnClass} overflow-visible`}
-                    aria-label="Close search"
-                  >
-                    <span className="relative flex items-center justify-center w-5 h-5">
-                      <motion.span
-                        key="close-x"
-                        initial={{ opacity: 0, rotate: -90, scale: 0.6 }}
-                        animate={{ opacity: 1, rotate: 0, scale: 1 }}
-                        exit={{ opacity: 0, rotate: 90, scale: 0.6 }}
-                        transition={SEARCH_TRANSITION}
-                        className="absolute inset-0 flex items-center justify-center"
-                      >
-                        <X size={16} strokeWidth={1.75} />
-                      </motion.span>
-                    </span>
-                  </button>
-                ) : (
-                  searchGlyphButton
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setDownloadsOpen(true)}
-                  className={`relative ${iconBtnClass}`}
-                  aria-label={`Downloads${
-                    hasActiveDownloads ? ` (${overallProgress}%)` : ''
-                  }`}
-                  title="Downloads & History"
-                >
-                  <Download className="w-4 h-4" />
-                  {hasActiveDownloads ? (
-                    <span className="absolute -top-0.5 -right-0.5 px-1 min-w-[16px] h-4 rounded-full bg-[#e50914] text-[9px] font-bold text-white flex items-center justify-center tabular-nums">
-                      {overallProgress}%
-                    </span>
+                <AnimatePresence initial={false} mode="sync">
+                  {desktopSearchOpen ? (
+                    <motion.div
+                      key="search-field"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute inset-0 z-10 h-10 flex items-center gap-1.5 pl-2 pr-1"
+                    >
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center text-[#8c8c8c]" aria-hidden="true">
+                        <SearchIcon size={15} />
+                      </span>
+                      <HeaderSearch
+                        onClose={handleCloseSearchAnimated}
+                        panelHostRef={desktopNavHostRef}
+                        panelVisible={panelVisible && !panelClosing}
+                        panelPlacement="below"
+                        autoFocusDelay={40}
+                        onPlay={onPlayMedia}
+                        onSelect={onSelectMedia}
+                      />
+                    </motion.div>
                   ) : (
-                    downloads.length > 0 && (
-                      <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    )
+                    <motion.div
+                      key="nav-links"
+                      ref={desktopNavLinksRef}
+                      initial={false}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="relative flex items-center gap-0.5 h-10 w-[348px] whitespace-nowrap"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-1 h-8 rounded-[8px] bg-[#353535]"
+                        style={desktopMarkerStyle}
+                      />
+                      {NAV_ITEMS.map(({ id, label, Icon }) => {
+                        const isActive = activeTab === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => onSelectTab(id)}
+                            aria-current={isActive ? 'page' : undefined}
+                            data-marker-active={isActive ? 'true' : undefined}
+                            className={`${navLinkBase} ${navTabWidths[id]} shrink-0 whitespace-nowrap ${
+                              isActive
+                                ? 'text-white'
+                                : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <Icon size={14} className="shrink-0" />
+                            <span className="inline-grid place-items-center">
+                              <span
+                                aria-hidden="true"
+                                className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none"
+                              >
+                                {label}
+                              </span>
+                              <span
+                                className={`col-start-1 row-start-1 ${
+                                  isActive ? 'font-semibold' : 'font-medium'
+                                }`}
+                              >
+                                {label}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </motion.div>
                   )}
-                </button>
+                </AnimatePresence>
+              </div>
 
+              <span
+                className="w-px h-4 mx-1.5 shrink-0 bg-white/[0.12]"
+                aria-hidden="true"
+              />
+
+              {desktopSearchOpen ? (
                 <button
                   type="button"
-                  onClick={() => onSelectTab('watchlist')}
-                  aria-current={activeTab === 'watchlist' ? 'page' : undefined}
-                  className={`relative flex items-center justify-center h-8 w-8 rounded-[8px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2 ${
-                    activeTab === 'watchlist'
-                      ? 'bg-[#353535] text-white'
-                      : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
-                  }`}
-                  aria-label={`Watchlist${watchlistCount > 0 ? ` (${watchlistCount})` : ''}`}
-                  title="Watchlist"
+                  onClick={handleCloseSearchAnimated}
+                  className={iconBtnClass}
+                  aria-label="Close search"
                 >
-                  <Bookmark
-                    className={`w-4 h-4 ${
-                      activeTab === 'watchlist' ? 'fill-current' : ''
-                    }`}
-                  />
-                  {watchlistCount > 0 && (
-                    <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#e50914]" />
-                  )}
+                  <X size={16} strokeWidth={1.75} />
                 </button>
-              </nav>
-            </LayoutGroup>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  aria-label="Search"
+                  aria-expanded={false}
+                  className={iconBtnClass}
+                >
+                  <SearchIcon size={16} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onSelectTab('downloads')}
+                aria-current={activeTab === 'downloads' ? 'page' : undefined}
+                className={`relative flex items-center justify-center h-8 w-8 shrink-0 rounded-[8px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2 ${
+                  activeTab === 'downloads'
+                    ? 'bg-[#353535] text-white'
+                    : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
+                }`}
+                aria-label={`Downloads${
+                  hasActiveDownloads ? ` (${overallProgress}%)` : ''
+                }`}
+                title="Downloads"
+              >
+                <Download className="w-4 h-4" />
+                {hasActiveDownloads ? (
+                  <span className="absolute -top-0.5 -right-0.5 px-1 min-w-[16px] h-4 rounded-full bg-[#e50914] text-[9px] font-bold text-white flex items-center justify-center tabular-nums">
+                    {overallProgress}%
+                  </span>
+                ) : (
+                  downloads.length > 0 && (
+                    <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  )
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectTab('watchlist')}
+                aria-current={activeTab === 'watchlist' ? 'page' : undefined}
+                className={`relative flex items-center justify-center h-8 w-8 shrink-0 rounded-[8px] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:-outline-offset-2 ${
+                  activeTab === 'watchlist'
+                    ? 'bg-[#353535] text-white'
+                    : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
+                }`}
+                aria-label={`Watchlist${watchlistCount > 0 ? ` (${watchlistCount})` : ''}`}
+                title="Watchlist"
+              >
+                <Bookmark
+                  className={`w-4 h-4 ${
+                    activeTab === 'watchlist' ? 'fill-current' : ''
+                  }`}
+                />
+                {watchlistCount > 0 && (
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#e50914]" />
+                )}
+              </button>
+            </nav>
           </div>
         </div>
       </header>
@@ -591,9 +580,11 @@ export const Header: React.FC<HeaderProps> = ({
 
               <button
                 type="button"
-                onClick={() => setDownloadsOpen(true)}
-                aria-label="Downloads & History"
-                className="mv-dock-item"
+                onClick={() => onSelectTab('downloads')}
+                aria-label="Downloads"
+                aria-pressed={activeTab === 'downloads' || undefined}
+                data-marker-active={activeTab === 'downloads' ? 'true' : undefined}
+                className={`mv-dock-item ${activeTab === 'downloads' ? 'is-active' : ''}`}
               >
                 <Download className="w-[18px] h-[18px]" />
                 {hasActiveDownloads ? (

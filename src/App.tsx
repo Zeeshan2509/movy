@@ -2,13 +2,14 @@ import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, ArrowUp, Bookmark, Clock, Loader2, Trash2 } from 'lucide-react';
 import { DownloadModal } from '@/src/components/DownloadModal';
-import { DownloadsModal } from '@/src/components/DownloadsModal';
+import { DownloadsPage } from '@/src/components/DownloadsPage';
 import { Header } from '@/src/components/Header';
 import { HeroBillboard } from '@/src/components/HeroBillboard';
 import { HorizontalRail } from '@/src/components/HorizontalRail';
 import { MediaCard } from '@/src/components/MediaCard';
 import { TitleDetailView } from '@/src/components/TitleDetailView';
 import { Top10Showcase } from '@/src/components/Top10Showcase';
+import { useDownloadManager } from '@/src/context/DownloadContext';
 
 const VideoPlayerView = React.lazy(() =>
   import('@/src/components/VideoPlayerView').then((m) => ({
@@ -123,6 +124,18 @@ export default function App() {
   const [selectedDetailItem, setSelectedDetailItem] = useState<MediaItem | null>(null);
   const [playerContext, setPlayerContext] = useState<PlaybackContext | null>(null);
   const [downloadContext, setDownloadContext] = useState<DownloadContext | null>(null);
+  const { downloadsOpen, setDownloadsOpen } = useDownloadManager();
+
+  useEffect(() => {
+    if (!downloadsOpen) return;
+    setSelectedDetailItem(null);
+    setActiveGenre(null);
+    setPlayerContext(null);
+    setDownloadContext(null);
+    setActiveTab('downloads');
+    setDownloadsOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [downloadsOpen, setDownloadsOpen]);
 
   // Live Home Catalog States
   const [billboardItems, setBillboardItems] = useState<MediaItem[]>(() =>
@@ -465,20 +478,20 @@ export default function App() {
       setAnimeSort('popular');
     }
     setActiveTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleSelectGenre = (genre: GenreCardItem) => {
     window.history.pushState({ view: 'genre', id: genre.id }, '');
     setSelectedDetailItem(null);
     setActiveGenre(genre);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleOpenDetail = (item: MediaItem) => {
     window.history.pushState({ view: 'detail', id: item.id }, '');
     setSelectedDetailItem(item);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleStartPlay = (options: PlaybackContext) => {
@@ -657,6 +670,8 @@ export default function App() {
               </>
             )}
           </div>
+        ) : activeTab === 'downloads' ? (
+          <DownloadsPage onBrowseCatalog={() => handleSelectTab('home')} />
         ) : activeTab === 'watchlist' ? (
           /* Local On-Device Watchlist & History View */
           <div className="layout-container pt-24 md:pt-28 space-y-12">
@@ -797,13 +812,16 @@ export default function App() {
                         key={s.id}
                         type="button"
                         onClick={() => setAnimeSort(s.id)}
-                        className={`h-8 px-3 rounded-[8px] text-xs font-medium transition ${
+                        className={`h-8 px-3 rounded-[8px] text-xs whitespace-nowrap transition ${
                           animeSort === s.id
-                            ? 'bg-white text-[#0f0f0f] font-semibold'
+                            ? 'bg-white text-[#0f0f0f]'
                             : 'bg-[#181818] text-[#b3b3b3] hover:text-white border border-white/[0.06]'
                         }`}
                       >
-                        {s.label}
+                        <span className="inline-grid place-items-center">
+                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{s.label}</span>
+                          <span className={`col-start-1 row-start-1 ${animeSort === s.id ? 'font-semibold' : 'font-medium'}`}>{s.label}</span>
+                        </span>
                       </button>
                     ))
                   : (
@@ -821,13 +839,16 @@ export default function App() {
                         key={s.id}
                         type="button"
                         onClick={() => setBrowseSort(s.id)}
-                        className={`h-8 px-3 rounded-[8px] text-xs font-medium transition ${
+                        className={`h-8 px-3 rounded-[8px] text-xs whitespace-nowrap transition ${
                           browseSort === s.id
-                            ? 'bg-white text-[#0f0f0f] font-semibold'
+                            ? 'bg-white text-[#0f0f0f]'
                             : 'bg-[#181818] text-[#b3b3b3] hover:text-white border border-white/[0.06]'
                         }`}
                       >
-                        {s.label}
+                        <span className="inline-grid place-items-center">
+                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{s.label}</span>
+                          <span className={`col-start-1 row-start-1 ${browseSort === s.id ? 'font-semibold' : 'font-medium'}`}>{s.label}</span>
+                        </span>
                       </button>
                     ))}
               </div>
@@ -843,13 +864,16 @@ export default function App() {
                         key={g.label}
                         type="button"
                         onClick={() => setAnimeGenre(g.id)}
-                        className={`h-8 px-3.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition ${
+                        className={`h-8 px-3.5 rounded-[8px] text-xs whitespace-nowrap shrink-0 transition ${
                           selected
-                            ? 'bg-[#e50914] text-white font-semibold'
+                            ? 'bg-[#e50914] text-white'
                             : 'bg-[#181818] text-[#b3b3b3] border border-white/[0.08] hover:text-white'
                         }`}
                       >
-                        {g.label}
+                        <span className="inline-grid place-items-center">
+                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{g.label}</span>
+                          <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{g.label}</span>
+                        </span>
                       </button>
                     );
                   })
@@ -860,20 +884,23 @@ export default function App() {
                         key={g.label}
                         type="button"
                         onClick={() => setBrowseGenreId(g.id)}
-                        className={`h-8 px-3.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition ${
+                        className={`h-8 px-3.5 rounded-[8px] text-xs whitespace-nowrap shrink-0 transition ${
                           selected
-                            ? 'bg-[#e50914] text-white font-semibold'
+                            ? 'bg-[#e50914] text-white'
                             : 'bg-[#181818] text-[#b3b3b3] border border-white/[0.08] hover:text-white'
                         }`}
                       >
-                        {g.label}
+                        <span className="inline-grid place-items-center">
+                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{g.label}</span>
+                          <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{g.label}</span>
+                        </span>
                       </button>
                     );
                   })}
             </div>
 
             {browseLoading ? (
-              <div className="py-20 flex flex-col items-center justify-center gap-3 text-sm text-[#b3b3b3]">
+              <div className="min-h-[60vh] py-20 flex flex-col items-center justify-center gap-3 text-sm text-[#b3b3b3]">
                 <Loader2 className="w-7 h-7 animate-spin text-[#e50914]" />
                 <span>Fetching live catalog...</span>
               </div>
@@ -1193,9 +1220,6 @@ export default function App() {
         animeAudio={downloadContext?.animeAudio}
         onClose={() => setDownloadContext(null)}
       />
-
-      {/* Persistent Download Queue & History */}
-      <DownloadsModal />
     </div>
   );
 }
