@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ChevronDown,
   Film,
@@ -14,7 +14,7 @@ import type { MediaItem, MediaType } from '@/src/types/media';
 
 type FilterScope = 'all' | MediaType;
 
-const SEARCH_HISTORY_KEY = 'app_search_history';
+const SEARCH_HISTORY_KEY = 'shaniflix_search_history_v1';
 const ACCORDION_TRANSITION = { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
 
 function readSearchHistory(): string[] {
@@ -218,6 +218,7 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
   const [recentSearches, setRecentSearches] = useState<string[]>(() => readSearchHistory());
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const [panelHeight, setPanelHeight] = useState(0);
+  const [maxPanelHeight, setMaxPanelHeight] = useState(440);
 
   const [results, setResults] = useState<MediaItem[]>([]);
   const [page, setPage] = useState(1);
@@ -372,25 +373,59 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
   const isTypingDebounce = query.trim().length > 0 && query.trim() !== debouncedQuery;
   const showInitialSpinner = (loading || isTypingDebounce) && !loadingMore;
 
-  // Original Movy ResizeObserver height measurement for smooth dropdown reveal
+  // Dynamic visualViewport height measurement + ResizeObserver so dropdown stays visible above virtual keyboard
   useEffect(() => {
     if (!panelOpen) {
       setPanelHeight(0);
       return;
     }
-    const contentEl = contentRef.current;
-    if (!contentEl) return;
 
-    const measure = () => {
-      const cap = Math.min(0.7 * window.innerHeight, 440);
-      setPanelHeight(Math.min(contentEl.scrollHeight, cap));
+    const computeCap = () => {
+      const vv = window.visualViewport;
+      const vvHeight = vv ? vv.height : window.innerHeight;
+      const hostRect = panelHostRef.current?.getBoundingClientRect();
+      if (hostRect && panelPlacement === 'below') {
+        const roomBelow = Math.floor(vvHeight - hostRect.bottom - 18);
+        return Math.max(150, Math.min(440, roomBelow));
+      }
+      return Math.max(160, Math.min(Math.floor(0.7 * vvHeight), 440));
     };
 
-    const ro = new ResizeObserver(measure);
-    ro.observe(contentEl);
+    const measure = () => {
+      const cap = computeCap();
+      setMaxPanelHeight(cap);
+      const contentEl = contentRef.current;
+      if (contentEl) {
+        setPanelHeight(Math.min(contentEl.scrollHeight, cap));
+      }
+    };
+
+    const contentEl = contentRef.current;
+    const ro = contentEl ? new ResizeObserver(measure) : null;
+    if (ro && contentEl) ro.observe(contentEl);
+
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', measure);
+    vv?.addEventListener('scroll', measure);
+    window.addEventListener('resize', measure);
     measure();
-    return () => ro.disconnect();
-  }, [panelOpen, results.length, recentSearches.length, hasQuery, showInitialSpinner, scope]);
+
+    return () => {
+      ro?.disconnect();
+      vv?.removeEventListener('resize', measure);
+      vv?.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [
+    panelOpen,
+    panelHostRef,
+    panelPlacement,
+    results.length,
+    recentSearches.length,
+    hasQuery,
+    showInitialSpinner,
+    scope,
+  ]);
 
   return (
     <>
@@ -422,40 +457,51 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
               >
                 <div
                   ref={scrollRef}
-                  className="max-h-[min(70vh,440px)] overflow-y-auto overflow-x-hidden scrollbar-styles"
+                  style={{ maxHeight: `${maxPanelHeight}px` }}
+                  className="overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y scrollbar-styles"
                 >
                   <div ref={contentRef}>
                     {/* Scope Filter Pills */}
-                    <div className="flex items-center gap-1 px-2 pt-2 pb-1">
-                      {SCOPE_TABS.map((tab) => {
-                        const active = scope === tab.value;
-                        return (
-                          <button
-                            key={tab.value}
-                            type="button"
-                            onClick={() => setScope(tab.value)}
-                            aria-pressed={active}
-                            className={`h-7 px-2.5 rounded-[6px] text-[12px] whitespace-nowrap transition-colors ${
-                              active
-                                ? 'text-white bg-[#353535]'
-                                : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
-                            }`}
-                          >
-                            <span className="inline-grid place-items-center">
-                              <span
-                                aria-hidden="true"
-                                className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none"
-                              >
-                                {tab.label}
+                    <LayoutGroup id="header-search-scope">
+                      <div className="flex items-center gap-1 px-2 pt-2 pb-1">
+                        {SCOPE_TABS.map((tab) => {
+                          const active = scope === tab.value;
+                          return (
+                            <button
+                              key={tab.value}
+                              type="button"
+                              onClick={() => setScope(tab.value)}
+                              aria-pressed={active}
+                              className={`relative h-7 px-2.5 rounded-[6px] text-[12px] whitespace-nowrap transition-colors ${
+                                active
+                                  ? 'text-white'
+                                  : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="header-search-scope-pill"
+                                  transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                                  className="absolute inset-0 rounded-[6px] bg-[#353535]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="relative z-10 inline-grid place-items-center">
+                                <span
+                                  aria-hidden="true"
+                                  className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none"
+                                >
+                                  {tab.label}
+                                </span>
+                                <span className={`col-start-1 row-start-1 ${active ? 'font-semibold' : 'font-medium'}`}>
+                                  {tab.label}
+                                </span>
                               </span>
-                              <span className={`col-start-1 row-start-1 ${active ? 'font-semibold' : 'font-medium'}`}>
-                                {tab.label}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </LayoutGroup>
 
                     <div className="p-1.5 pt-0.5">
                       {showRecent && (

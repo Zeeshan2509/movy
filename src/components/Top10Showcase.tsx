@@ -91,12 +91,18 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
             onClick={() => onSelect(featured)}
             className="relative z-[1] flex items-start gap-3 text-left focus:outline-none"
           >
-            <div className="w-[108px] aspect-[2/3] rounded-[10px] overflow-hidden bg-black/35 shrink-0 shadow-lg">
+            <div className="w-[100px] aspect-[9/16] md:w-[220px] md:aspect-video rounded-[10px] overflow-hidden bg-black/35 shrink-0 shadow-lg">
               <img
                 src={featured.posterUrl}
                 alt={featured.title}
                 referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
+                className="md:hidden h-full w-full object-cover"
+              />
+              <img
+                src={featured.backdropUrl || featured.posterUrl}
+                alt={featured.title}
+                referrerPolicy="no-referrer"
+                className="hidden md:block h-full w-full object-cover object-[50%_25%]"
               />
             </div>
             <div className="min-w-0 flex-1 space-y-1.5">
@@ -156,7 +162,7 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
 
         <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
           {rest.map((item, idx) => (
-            <div key={item.id} className="w-[140px] sm:w-[160px] shrink-0">
+            <div key={item.id} className="w-[136px] sm:w-[152px] md:w-[264px] shrink-0">
               <MediaCard
                 item={item}
                 fluid
@@ -172,9 +178,9 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
       {/* Desktop Layout: Wide #1 Card + #2..#10 Posters inside one Horizontal Rail */}
       <div className="hidden lg:block">
         <HorizontalRail title="" ariaLabel="Top 10 titles" bleed>
-          {/* #1 Wide Card (616px) */}
-          <div className="group shrink-0 w-[616px]">
-            <article className="relative h-[300px] rounded-[10px] border border-white/[0.06] hover:border-white/[0.22] bg-[#181818] overflow-hidden transition-colors duration-200">
+          {/* #1 Wide 16:9 Card */}
+          <div className="group shrink-0 w-[520px] xl:w-[560px]">
+            <article className="relative aspect-video w-full rounded-[10px] border border-white/[0.06] hover:border-white/[0.22] bg-[#181818] overflow-hidden transition-colors duration-200">
               {featured.backdropUrl && (
                 <img
                   src={featured.backdropUrl}
@@ -298,7 +304,7 @@ export const Top10Showcase: React.FC<Top10ShowcaseProps> = ({ items, onSelect })
 
           {/* Ranks #2–#10 */}
           {rest.map((item, idx) => (
-            <div key={item.id} className="w-[200px] shrink-0">
+            <div key={item.id} className="w-[292px] xl:w-[308px] shrink-0">
               <MediaCard
                 item={item}
                 fluid

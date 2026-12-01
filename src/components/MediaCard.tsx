@@ -24,10 +24,13 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   resumeMode = false,
   onRemoveProgress,
 }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [portraitFailed, setPortraitFailed] = useState(false);
+  const [landscapeFailed, setLandscapeFailed] = useState(false);
 
   const typeLabel =
     item.mediaType === 'tv' ? 'Series' : item.mediaType === 'anime' ? 'Anime' : 'Movie';
+
+  const landscapeSrc = item.backdropUrl || item.posterUrl;
 
   const episodeBadgeText =
     resumeMode && progressRecord?.episodeNumber
@@ -52,7 +55,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   return (
     <article
       className={`mv-card-item group relative flex flex-col shrink-0 ${
-        fluid ? 'w-full' : 'w-[140px] sm:w-[164px] md:w-[180px] lg:w-[200px]'
+        fluid ? 'w-full' : 'w-[136px] sm:w-[152px] md:w-[264px] lg:w-[292px] xl:w-[308px]'
       }`}
     >
       {resumeMode && progressRecord && onRemoveProgress && (
@@ -82,21 +85,42 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               : item.title
         }
       >
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[10px] bg-[#181818] border border-white/[0.06] transition-[border-color,transform] duration-200 group-hover:border-white/[0.22] active:scale-[0.97]">
-          {!imgFailed && item.posterUrl ? (
+        <div className="relative aspect-[9/16] md:aspect-video w-full overflow-hidden rounded-[10px] bg-[#181818] border border-white/[0.06] transition-[border-color,transform] duration-200 group-hover:border-white/[0.22] active:scale-[0.97]">
+          {/* Mobile 9:16 Portrait */}
+          {!portraitFailed && item.posterUrl ? (
             <img
               src={item.posterUrl}
               alt={item.title}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
+              onError={() => setPortraitFailed(true)}
+              className="md:hidden h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
             />
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#181818] p-4 text-center">
+            <div className="md:hidden flex h-full w-full flex-col items-center justify-center gap-2 bg-[#181818] p-4 text-center">
               <Film className="w-7 h-7 text-[#6d7787]" aria-hidden="true" />
               <span className="text-xs font-medium text-[#f2f2f2] line-clamp-3">
+                {item.title}
+              </span>
+            </div>
+          )}
+
+          {/* Desktop 16:9 Landscape Banner */}
+          {!landscapeFailed && landscapeSrc ? (
+            <img
+              src={landscapeSrc}
+              alt={item.title}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setLandscapeFailed(true)}
+              className="hidden md:block h-full w-full object-cover object-[50%_25%] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
+            />
+          ) : (
+            <div className="hidden md:flex h-full w-full flex-col items-center justify-center gap-2 bg-[#181818] p-4 text-center">
+              <Film className="w-7 h-7 text-[#6d7787]" aria-hidden="true" />
+              <span className="text-xs font-medium text-[#f2f2f2] line-clamp-2">
                 {item.title}
               </span>
             </div>

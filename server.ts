@@ -56,6 +56,8 @@ export interface ResolvedBackendServer {
     serverName: string;
     serverTag: string;
     flagCode: string;
+    downloadMode?: 'file' | 'segment';
+    fileSizeBytes?: number | null;
   }[];
   _rawStreamUrl?: string;
 }
@@ -108,12 +110,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   ]);
 }
 
-async function verifyStreamReachable(
+async function verifyStreamWithSize(
   url: string,
   isHls: boolean,
   referer: string,
   origin?: string,
-): Promise<boolean> {
+): Promise<{ ok: boolean; fileSizeBytes: number | null }> {
   try {
     if (isHls) {
       const headers: Record<string, string> = {
@@ -125,9 +127,9 @@ async function verifyStreamReachable(
         headers,
         signal: AbortSignal.timeout(3000),
       });
-      if (!checkRes.ok) return false;
+      if (!checkRes.ok) return { ok: false, fileSizeBytes: null };
       const body = await checkRes.text();
-      return body.includes('#EXTM3U');
+      return { ok: body.includes('#EXTM3U'), fileSizeBytes: null };
     }
 
     const checkRes = await fetch(url, {
@@ -138,10 +140,35 @@ async function verifyStreamReachable(
       },
       signal: AbortSignal.timeout(2800),
     });
-    return checkRes.ok || checkRes.status === 206;
+    const ok = checkRes.ok || checkRes.status === 206;
+    let fileSizeBytes: number | null = null;
+    if (ok) {
+      const cr = checkRes.headers.get('content-range') || '';
+      const crMatch = cr.match(/\/(\d+)\s*$/);
+      if (crMatch) {
+        const parsed = Number.parseInt(crMatch[1], 10);
+        if (Number.isFinite(parsed) && parsed > 1) fileSizeBytes = parsed;
+      } else if (checkRes.status === 200) {
+        const cl = checkRes.headers.get('content-length') || '';
+        const parsed = Number.parseInt(cl, 10);
+        if (Number.isFinite(parsed) && parsed > 1) fileSizeBytes = parsed;
+      }
+    }
+    checkRes.body?.cancel().catch(() => {});
+    return { ok, fileSizeBytes };
   } catch {
-    return false;
+    return { ok: false, fileSizeBytes: null };
   }
+}
+
+async function verifyStreamReachable(
+  url: string,
+  isHls: boolean,
+  referer: string,
+  origin?: string,
+): Promise<boolean> {
+  const res = await verifyStreamWithSize(url, isHls, referer, origin);
+  return res.ok;
 }
 
 function isAllowedHttpUrl(raw: string): boolean {
@@ -315,7 +342,8 @@ async function resolveFromBuzzHost(
         absStreamUrl.includes('.m3u8') ||
         absStreamUrl.includes('/_stream');
 
-      if (!(await verifyStreamReachable(absStreamUrl, isHls, embedUrl))) {
+      const probe = await verifyStreamWithSize(absStreamUrl, isHls, embedUrl);
+      if (!probe.ok) {
         return null;
       }
 
@@ -343,6 +371,8 @@ async function resolveFromBuzzHost(
             serverName: meta.name,
             serverTag: tag,
             flagCode: srv.flag || meta.flagCode,
+            downloadMode: isHls ? 'segment' : 'file',
+            fileSizeBytes: probe.fileSizeBytes,
           },
         ],
       };
@@ -477,7 +507,8 @@ async function resolveFromVidrock(
 
         const isHls =
           entry.type === 'hls' || rawUrl.includes('.m3u8') || rawUrl.includes('/hls');
-        if (!(await verifyStreamReachable(rawUrl, isHls, referer, 'https://vidrock.net'))) {
+        const probe = await verifyStreamWithSize(rawUrl, isHls, referer, 'https://vidrock.net');
+        if (!probe.ok) {
           return null;
         }
 
@@ -511,6 +542,8 @@ async function resolveFromVidrock(
               serverName,
               serverTag: tag,
               flagCode,
+              downloadMode: isHls ? 'segment' : 'file',
+              fileSizeBytes: probe.fileSizeBytes,
             },
           ],
         };
@@ -556,7 +589,8 @@ async function resolveFromVidora(
       data.sources.map(async (src, idx): Promise<ResolvedBackendServer | null> => {
         if (!src?.url || !isAllowedHttpUrl(src.url)) return null;
         const isHls = src.url.includes('.m3u8') || !src.url.includes('.mp4');
-        if (!(await verifyStreamReachable(src.url, isHls, referer))) {
+        const probe = await verifyStreamWithSize(src.url, isHls, referer);
+        if (!probe.ok) {
           return null;
         }
 
@@ -584,6 +618,8 @@ async function resolveFromVidora(
               serverName,
               serverTag: tag,
               flagCode: 'us',
+              downloadMode: isHls ? 'segment' : 'file',
+              fileSizeBytes: probe.fileSizeBytes,
             },
           ],
         };
@@ -640,7 +676,8 @@ async function resolveFromVidzee(
 
         const isHls = rawUrl.includes('.m3u8') || !rawUrl.includes('.mp4');
         const customReferer = data.headers?.Referer || data.headers?.referer || referer;
-        if (!(await verifyStreamReachable(rawUrl, isHls, customReferer, origin))) {
+        const probe = await verifyStreamWithSize(rawUrl, isHls, customReferer, origin);
+        if (!probe.ok) {
           return null;
         }
 
@@ -677,6 +714,8 @@ async function resolveFromVidzee(
               serverName: cfg.label,
               serverTag: tag,
               flagCode,
+              downloadMode: isHls ? 'segment' : 'file',
+              fileSizeBytes: probe.fileSizeBytes,
             },
           ],
         };
@@ -1012,7 +1051,8 @@ async function startServer() {
 
             if (embedUrl.includes('.m3u8') || embedUrl.includes('.mp4')) {
               const isHls = embedUrl.includes('.m3u8');
-              if (!(await verifyStreamReachable(embedUrl, isHls, 'https://anime.vidy.st/'))) {
+              const probe = await verifyStreamWithSize(embedUrl, isHls, 'https://anime.vidy.st/');
+              if (!probe.ok) {
                 return null;
               }
               return {
@@ -1029,6 +1069,8 @@ async function startServer() {
                   serverName: srvLabel,
                   serverTag: tag,
                   flagCode: 'us',
+                  downloadMode: isHls ? ('segment' as const) : ('file' as const),
+                  fileSizeBytes: probe.fileSizeBytes,
                 },
                 tracks: [] as BackendSubtitleTrack[],
               };
@@ -1110,6 +1152,8 @@ async function startServer() {
                     serverName: srvLabel,
                     serverTag: tag,
                     flagCode: 'us',
+                    downloadMode: 'segment' as const,
+                    fileSizeBytes: null,
                   },
                   tracks,
                 };
@@ -1223,6 +1267,23 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'public, max-age=300');
 
+      const sanitizeDownloadName = (rawName: string) =>
+        rawName
+          .replace(/[\r\n"\\/]+/g, ' ')
+          .replace(/[<>:|?*]+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim() || 'ShaniFlix-Video.mp4';
+
+      const wantDownload = req.query.download === '1' || req.query.download === 'true';
+      const customFilename = typeof req.query.filename === 'string' ? req.query.filename : '';
+      if (wantDownload) {
+        const safeName = sanitizeDownloadName(customFilename || 'ShaniFlix-Video.mp4');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${safeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+        );
+      }
+
       const ct = upstream.headers.get('content-type') || '';
       // vidsrc.buzz & anime CDNs disguise MPEG-TS segments with .jpg / image/* headers
       const finalCt =
@@ -1265,6 +1326,215 @@ async function startServer() {
     } catch (err) {
       if (!res.headersSent) {
         res.status(502).send((err as Error)?.message || 'Segment proxy failed');
+      }
+    }
+  });
+
+  // Single-File Attachment Streamer (direct MP4/MKV pass-through OR HLS sequential single-file assembly)
+  app.get('/api/streams/file', async (req: Request, res: Response) => {
+    const abortController = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) abortController.abort();
+    });
+
+    try {
+      let rawInputUrl = String(req.query.url || '').trim();
+      let refParam = String(req.query.ref || '').trim();
+      const rawFilename = String(req.query.filename || 'ShaniFlix-Video.mp4');
+      let hintIsHls = false;
+
+      // Unwrap relative /api/streams/hls or /api/streams/seg wrapper URLs
+      if (rawInputUrl.startsWith('/api/streams/') || /^https?:\/\/[^/]+\/api\/streams\//i.test(rawInputUrl)) {
+        try {
+          const parsedWrapper = new URL(rawInputUrl, 'http://localhost');
+          if (parsedWrapper.pathname.endsWith('/hls')) hintIsHls = true;
+          const innerUrl = parsedWrapper.searchParams.get('url');
+          const innerRef = parsedWrapper.searchParams.get('ref');
+          if (innerUrl) rawInputUrl = innerUrl;
+          if (innerRef && !refParam) refParam = innerRef;
+        } catch {
+          // Keep raw
+        }
+      }
+
+      if (!isAllowedHttpUrl(rawInputUrl)) {
+        res.status(400).send('Invalid stream URL');
+        return;
+      }
+
+      const sanitizeFile = (name: string) =>
+        name
+          .replace(/[\r\n"\\/]+/g, ' ')
+          .replace(/[<>:|?*]+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim() || 'ShaniFlix-Video.mp4';
+
+      const baseSafeName = sanitizeFile(rawFilename);
+      const refUrl = isAllowedHttpUrl(refParam)
+        ? refParam
+        : new URL(rawInputUrl).origin + '/';
+
+      const isLikelyHls =
+        hintIsHls || rawInputUrl.toLowerCase().includes('.m3u8');
+
+      if (!isLikelyHls) {
+        const upstream = await fetch(rawInputUrl, {
+          headers: {
+            'User-Agent': BROWSER_UA,
+            Referer: refUrl,
+            Origin: new URL(refUrl).origin,
+          },
+          signal: abortController.signal,
+        });
+        if (!upstream.ok) {
+          res.status(upstream.status).send(`Upstream HTTP ${upstream.status}`);
+          return;
+        }
+
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${baseSafeName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(baseSafeName)}`,
+        );
+        const ct = upstream.headers.get('content-type') || 'video/mp4';
+        res.setHeader('Content-Type', ct);
+        const cl = upstream.headers.get('content-length');
+        if (cl) res.setHeader('Content-Length', cl);
+        const ar = upstream.headers.get('accept-ranges');
+        if (ar) res.setHeader('Accept-Ranges', ar);
+
+        if (!upstream.body) {
+          res.end();
+          return;
+        }
+        const nodeStream = Readable.fromWeb(
+          upstream.body as unknown as Parameters<typeof Readable.fromWeb>[0],
+        );
+        nodeStream.on('error', () => {
+          if (!res.headersSent) res.status(502);
+          res.end();
+        });
+        nodeStream.pipe(res);
+        return;
+      }
+
+      // Resolve HLS playlist (following master playlist once if needed)
+      let playlistUrl = rawInputUrl;
+      let playlistText = '';
+      for (let hop = 0; hop < 3; hop += 1) {
+        const plRes = await fetch(playlistUrl, {
+          headers: {
+            'User-Agent': BROWSER_UA,
+            Referer: refUrl,
+            Origin: new URL(refUrl).origin,
+          },
+          signal: abortController.signal,
+        });
+        if (!plRes.ok) {
+          res.status(plRes.status).send(`Playlist HTTP ${plRes.status}`);
+          return;
+        }
+        playlistUrl = plRes.url || playlistUrl;
+        playlistText = await plRes.text();
+
+        if (!playlistText.includes('#EXT-X-STREAM-INF')) break;
+
+        const base = new URL(playlistUrl);
+        const lines = playlistText.split(/\r?\n/);
+        let bestUrl = '';
+        let bestBw = -1;
+        for (let i = 0; i < lines.length; i += 1) {
+          if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
+            const bwMatch = lines[i].match(/BANDWIDTH=(\d+)/);
+            const bw = bwMatch ? Number(bwMatch[1]) : 0;
+            const next = lines[i + 1]?.trim();
+            if (next && !next.startsWith('#') && bw >= bestBw) {
+              bestBw = bw;
+              bestUrl = new URL(next, base).toString();
+            }
+          }
+        }
+        if (!bestUrl) break;
+        playlistUrl = bestUrl;
+      }
+
+      const base = new URL(playlistUrl);
+      const mapMatch = playlistText.match(/#EXT-X-MAP:URI="([^"]+)"/);
+      const initUrl = mapMatch?.[1] ? new URL(mapMatch[1], base).toString() : null;
+      const segmentUrls = playlistText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('#'))
+        .map((l) => new URL(l, base).toString());
+
+      if (segmentUrls.length === 0) {
+        res.status(404).send('No video segments found in playlist');
+        return;
+      }
+
+      const isMp4Container = Boolean(initUrl);
+      const outExt = isMp4Container ? 'mp4' : 'ts';
+      const finalFileName = `${baseSafeName.replace(/\.(mp4|mkv|ts)$/i, '')}.${outExt}`;
+
+      res.status(200);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', isMp4Container ? 'video/mp4' : 'video/mp2t');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${finalFileName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(finalFileName)}`,
+      );
+
+      const writeChunk = async (chunk: Buffer) => {
+        if (abortController.signal.aborted || res.destroyed) return;
+        const ok = res.write(chunk);
+        if (!ok) {
+          await new Promise<void>((resolve) => {
+            res.once('drain', resolve);
+            res.once('close', resolve);
+          });
+        }
+      };
+
+      const fetchSegment = async (segUrl: string) => {
+        const segRes = await fetch(segUrl, {
+          headers: {
+            'User-Agent': BROWSER_UA,
+            Referer: refUrl,
+            Origin: new URL(refUrl).origin,
+          },
+          signal: abortController.signal,
+        });
+        if (!segRes.ok) throw new Error(`Segment HTTP ${segRes.status}`);
+        let rawBuf: Buffer = Buffer.from(await segRes.arrayBuffer());
+        const needsStrip = /ibyteimg\.com|tiktokcdn\.com|ipstatp\.com|yoot\.akirax\.buzz/i.test(
+          segUrl,
+        );
+        if (needsStrip && rawBuf.length > 252) {
+          rawBuf = rawBuf.subarray(252);
+        }
+        return rawBuf;
+      };
+
+      if (initUrl) {
+        const initBuf = await fetchSegment(initUrl);
+        await writeChunk(initBuf);
+      }
+
+      for (const segUrl of segmentUrls) {
+        if (abortController.signal.aborted || res.destroyed) break;
+        const segBuf = await fetchSegment(segUrl);
+        await writeChunk(segBuf);
+      }
+
+      if (!res.destroyed) {
+        res.end();
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(502).send((err as Error)?.message || 'Single-file stream failed');
+      } else if (!res.destroyed) {
+        res.end();
       }
     }
   });

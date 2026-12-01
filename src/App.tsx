@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { ArrowLeft, ArrowUp, Bookmark, Clock, Loader2, Trash2 } from 'lucide-react';
 import { DownloadModal } from '@/src/components/DownloadModal';
 import { DownloadsPage } from '@/src/components/DownloadsPage';
@@ -576,6 +576,20 @@ export default function App() {
       />
 
       <main className="flex-1 pb-24 md:pb-12">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={
+              selectedDetailItem
+                ? `detail-${selectedDetailItem.mediaType}-${selectedDetailItem.id}`
+                : activeGenre
+                  ? `genre-${activeGenre.id}`
+                  : `tab-${activeTab}`
+            }
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          >
         {selectedDetailItem ? (
           <TitleDetailView
             item={selectedDetailItem}
@@ -636,7 +650,7 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 md:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-4 md:gap-5">
                   {genreItems.map((item) => (
                     <MediaCard
                       key={`${item.mediaType}-${item.id}`}
@@ -721,7 +735,7 @@ export default function App() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 md:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-4 md:gap-5">
                   {watchlistItems.map((item) => (
                     <MediaCard
                       key={`${item.mediaType}-${item.id}`}
@@ -763,7 +777,7 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 md:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-4 md:gap-5">
                   {historyItems.map((item) => (
                     <MediaCard
                       key={`hist-${item.mediaType}-${item.id}`}
@@ -797,107 +811,149 @@ export default function App() {
               </div>
 
               {/* Live Sort Controls */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeTab === 'anime'
-                  ? (
-                      [
-                        { id: 'popular', label: 'Most Viewed' },
-                        { id: 'rating', label: 'Top Rated' },
-                        { id: 'updated', label: 'Latest Updated' },
-                        { id: 'added', label: 'Recently Added' },
-                        { id: 'name', label: 'A–Z' },
-                      ] as const
-                    ).map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setAnimeSort(s.id)}
-                        className={`h-8 px-3 rounded-[8px] text-xs whitespace-nowrap transition ${
-                          animeSort === s.id
-                            ? 'bg-white text-[#0f0f0f]'
-                            : 'bg-[#181818] text-[#b3b3b3] hover:text-white border border-white/[0.06]'
-                        }`}
-                      >
-                        <span className="inline-grid place-items-center">
-                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{s.label}</span>
-                          <span className={`col-start-1 row-start-1 ${animeSort === s.id ? 'font-semibold' : 'font-medium'}`}>{s.label}</span>
-                        </span>
-                      </button>
-                    ))
-                  : (
-                      [
-                        { id: 'popular', label: 'Popular' },
-                        { id: 'top_rated', label: 'Top Rated' },
-                        { id: 'newest', label: 'Newest' },
-                        {
-                          id: 'now_playing',
-                          label: activeTab === 'movie' ? 'Now Playing' : 'On Air',
-                        },
-                      ] as const
-                    ).map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setBrowseSort(s.id)}
-                        className={`h-8 px-3 rounded-[8px] text-xs whitespace-nowrap transition ${
-                          browseSort === s.id
-                            ? 'bg-white text-[#0f0f0f]'
-                            : 'bg-[#181818] text-[#b3b3b3] hover:text-white border border-white/[0.06]'
-                        }`}
-                      >
-                        <span className="inline-grid place-items-center">
-                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{s.label}</span>
-                          <span className={`col-start-1 row-start-1 ${browseSort === s.id ? 'font-semibold' : 'font-medium'}`}>{s.label}</span>
-                        </span>
-                      </button>
-                    ))}
-              </div>
+              <LayoutGroup id={`browse-sort-${activeTab}`}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeTab === 'anime'
+                    ? (
+                        [
+                          { id: 'popular', label: 'Most Viewed' },
+                          { id: 'rating', label: 'Top Rated' },
+                          { id: 'updated', label: 'Latest Updated' },
+                          { id: 'added', label: 'Recently Added' },
+                          { id: 'name', label: 'A–Z' },
+                        ] as const
+                      ).map((s) => {
+                        const selected = animeSort === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => setAnimeSort(s.id)}
+                            className={`relative h-8 px-3 rounded-[8px] text-xs whitespace-nowrap border transition-colors ${
+                              selected
+                                ? 'border-transparent text-[#0f0f0f]'
+                                : 'bg-[#181818] text-[#b3b3b3] hover:text-white border-white/[0.06]'
+                            }`}
+                          >
+                            {selected && (
+                              <motion.span
+                                layoutId={`sort-pill-${activeTab}`}
+                                transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                                className="absolute inset-0 rounded-[8px] bg-white"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="relative z-10 inline-grid place-items-center">
+                              <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{s.label}</span>
+                              <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{s.label}</span>
+                            </span>
+                          </button>
+                        );
+                      })
+                    : (
+                        [
+                          { id: 'popular', label: 'Popular' },
+                          { id: 'top_rated', label: 'Top Rated' },
+                          { id: 'newest', label: 'Newest' },
+                          {
+                            id: 'now_playing',
+                            label: activeTab === 'movie' ? 'Now Playing' : 'On Air',
+                          },
+                        ] as const
+                      ).map((s) => {
+                        const selected = browseSort === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => setBrowseSort(s.id)}
+                            className={`relative h-8 px-3 rounded-[8px] text-xs whitespace-nowrap border transition-colors ${
+                              selected
+                                ? 'border-transparent text-[#0f0f0f]'
+                                : 'bg-[#181818] text-[#b3b3b3] hover:text-white border-white/[0.06]'
+                            }`}
+                          >
+                            {selected && (
+                              <motion.span
+                                layoutId={`sort-pill-${activeTab}`}
+                                transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                                className="absolute inset-0 rounded-[8px] bg-white"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="relative z-10 inline-grid place-items-center">
+                              <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{s.label}</span>
+                              <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{s.label}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                </div>
+              </LayoutGroup>
             </div>
 
             {/* Genre Filter Strip */}
-            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
-              {activeTab === 'anime'
-                ? ANIME_GENRES.map((g) => {
-                    const selected = animeGenre === g.id;
-                    return (
-                      <button
-                        key={g.label}
-                        type="button"
-                        onClick={() => setAnimeGenre(g.id)}
-                        className={`h-8 px-3.5 rounded-[8px] text-xs whitespace-nowrap shrink-0 transition ${
-                          selected
-                            ? 'bg-[#e50914] text-white'
-                            : 'bg-[#181818] text-[#b3b3b3] border border-white/[0.08] hover:text-white'
-                        }`}
-                      >
-                        <span className="inline-grid place-items-center">
-                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{g.label}</span>
-                          <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{g.label}</span>
-                        </span>
-                      </button>
-                    );
-                  })
-                : (activeTab === 'movie' ? MOVIE_GENRES : TV_GENRES).map((g) => {
-                    const selected = browseGenreId === g.id;
-                    return (
-                      <button
-                        key={g.label}
-                        type="button"
-                        onClick={() => setBrowseGenreId(g.id)}
-                        className={`h-8 px-3.5 rounded-[8px] text-xs whitespace-nowrap shrink-0 transition ${
-                          selected
-                            ? 'bg-[#e50914] text-white'
-                            : 'bg-[#181818] text-[#b3b3b3] border border-white/[0.08] hover:text-white'
-                        }`}
-                      >
-                        <span className="inline-grid place-items-center">
-                          <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{g.label}</span>
-                          <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{g.label}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-            </div>
+            <LayoutGroup id={`browse-genre-${activeTab}`}>
+              <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+                {activeTab === 'anime'
+                  ? ANIME_GENRES.map((g) => {
+                      const selected = animeGenre === g.id;
+                      return (
+                        <button
+                          key={g.label}
+                          type="button"
+                          onClick={() => setAnimeGenre(g.id)}
+                          className={`relative h-8 px-3.5 rounded-[8px] text-xs whitespace-nowrap shrink-0 border transition-colors ${
+                            selected
+                              ? 'border-transparent text-white'
+                              : 'bg-[#181818] text-[#b3b3b3] border-white/[0.08] hover:text-white'
+                          }`}
+                        >
+                          {selected && (
+                            <motion.span
+                              layoutId={`genre-pill-${activeTab}`}
+                              transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                              className="absolute inset-0 rounded-[8px] bg-[#e50914]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="relative z-10 inline-grid place-items-center">
+                            <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{g.label}</span>
+                            <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{g.label}</span>
+                          </span>
+                        </button>
+                      );
+                    })
+                  : (activeTab === 'movie' ? MOVIE_GENRES : TV_GENRES).map((g) => {
+                      const selected = browseGenreId === g.id;
+                      return (
+                        <button
+                          key={g.label}
+                          type="button"
+                          onClick={() => setBrowseGenreId(g.id)}
+                          className={`relative h-8 px-3.5 rounded-[8px] text-xs whitespace-nowrap shrink-0 border transition-colors ${
+                            selected
+                              ? 'border-transparent text-white'
+                              : 'bg-[#181818] text-[#b3b3b3] border-white/[0.08] hover:text-white'
+                          }`}
+                        >
+                          {selected && (
+                            <motion.span
+                              layoutId={`genre-pill-${activeTab}`}
+                              transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                              className="absolute inset-0 rounded-[8px] bg-[#e50914]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="relative z-10 inline-grid place-items-center">
+                            <span aria-hidden="true" className="col-start-1 row-start-1 invisible font-semibold select-none pointer-events-none">{g.label}</span>
+                            <span className={`col-start-1 row-start-1 ${selected ? 'font-semibold' : 'font-medium'}`}>{g.label}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+              </div>
+            </LayoutGroup>
 
             {browseLoading ? (
               <div className="min-h-[60vh] py-20 flex flex-col items-center justify-center gap-3 text-sm text-[#b3b3b3]">
@@ -906,7 +962,7 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 md:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-4 md:gap-5">
                   {browseItems.map((item) => (
                     <MediaCard
                       key={`${item.mediaType}-${item.id}`}
@@ -1151,6 +1207,8 @@ export default function App() {
             </HorizontalRail>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Original Movy Clean Footer */}

@@ -108,6 +108,8 @@ export interface StreamSourceOption {
   serverName?: string;
   serverTag?: string;
   flagCode?: string;
+  downloadMode?: 'file' | 'segment';
+  fileSizeBytes?: number | null;
 }
 
 export interface SubtitleTrack {
@@ -130,6 +132,7 @@ export interface DownloadRecord {
   episodeLabel?: string | null;
   quality: string;
   kind: 'video' | 'subtitle';
+  downloadMode?: 'file' | 'segment';
   filename: string;
   url: string;
   status: DownloadStatus;

@@ -54,7 +54,7 @@ interface TitleDetailViewProps {
   onToggleWatchlist: (item: MediaItem) => void;
 }
 
-const EPISODES_VIEW_KEY = 'app-episodes-view';
+const EPISODES_VIEW_KEY = 'shaniflix_episodes_view_v1';
 const EPISODE_STEP = 16;
 
 function readInitialEpisodesView(): 'list' | 'card' {
@@ -648,15 +648,22 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                   )}
 
                   {detail.mediaType === 'anime' && (
-                    <div className="inline-flex h-8 w-[80px] shrink-0 items-center rounded-full bg-[#212121] p-[3px]">
+                    <div className="relative inline-flex h-8 w-[80px] shrink-0 items-center rounded-full bg-[#212121] p-[3px]">
+                      <motion.span
+                        aria-hidden="true"
+                        initial={false}
+                        animate={{ x: animeAudio === 'dub' ? 37 : 0 }}
+                        transition={{ type: 'spring', stiffness: 500, damping: 34 }}
+                        className="pointer-events-none absolute top-[3px] left-[3px] h-[26px] w-[37px] rounded-full bg-white"
+                      />
                       {(['sub', 'dub'] as const).map((audio) => (
                         <button
                           key={audio}
                           type="button"
                           onClick={() => setAnimeAudio(audio)}
-                          className={`h-[26px] w-[37px] shrink-0 rounded-full text-[11px] font-bold uppercase transition-colors ${
+                          className={`relative z-10 h-[26px] w-[37px] shrink-0 rounded-full text-[11px] font-bold uppercase transition-colors duration-200 ${
                             animeAudio === audio
-                              ? 'bg-white text-[#0f0f0f]'
+                              ? 'text-[#0f0f0f]'
                               : 'text-[#8c8c8c] hover:text-white'
                           }`}
                         >
@@ -678,27 +685,33 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
 
               {/* Right Controls Cluster — fixed-width buttons stay anchored in place */}
               <div ref={epControlsRightRef} className="flex shrink-0 items-center gap-2 ml-auto">
-                {/* Fixed-Anchor Search Control (search input expands leftward cleanly without moving Search/X, Sort, or List/Card buttons) */}
+                {/* Fixed-Anchor Animated Search Control (expands smoothly leftward without moving Search/X, Sort, or List/Card buttons) */}
                 <div className="relative h-9 w-9 shrink-0">
-                  {epSearchOpen && (
-                    <div
-                      style={{ width: isDesktop ? 220 : mobileSearchW }}
-                      className="absolute right-[44px] top-0 z-20 flex h-9 items-center rounded-full bg-[#2a2a2a] pl-3 pr-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.24)]"
-                    >
-                      <Search className="h-4 w-4 shrink-0 text-[#8c8c8c]" strokeWidth={2.25} />
-                      <input
-                        ref={epSearchInputRef}
-                        value={episodeSearch}
-                        onChange={(e) => setEpisodeSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') handleCloseEpisodeSearch();
-                        }}
-                        placeholder="Search episode…"
-                        aria-label="Search episode"
-                        className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[13px] text-[#f2f2f2] outline-none placeholder:text-[#8c8c8c]"
-                      />
-                    </div>
-                  )}
+                  <AnimatePresence>
+                    {epSearchOpen && (
+                      <motion.div
+                        key="ep-search-box"
+                        initial={{ width: 0, opacity: 0 }}
+                        animate={{ width: isDesktop ? 220 : mobileSearchW, opacity: 1 }}
+                        exit={{ width: 0, opacity: 0 }}
+                        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute right-[44px] top-0 z-20 flex h-9 items-center overflow-hidden rounded-full bg-[#2a2a2a] pl-3 pr-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.24)]"
+                      >
+                        <Search className="h-4 w-4 shrink-0 text-[#8c8c8c]" strokeWidth={2.25} />
+                        <input
+                          ref={epSearchInputRef}
+                          value={episodeSearch}
+                          onChange={(e) => setEpisodeSearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') handleCloseEpisodeSearch();
+                          }}
+                          placeholder="Search episode…"
+                          aria-label="Search episode"
+                          className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent px-2 text-[13px] text-[#f2f2f2] outline-none placeholder:text-[#8c8c8c]"
+                        />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                   <button
                     type="button"
                     onClick={() => {
@@ -715,11 +728,31 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                       epSearchOpen ? 'bg-[#353535] text-white' : 'text-[#f2f2f2] hover:bg-[#353535] hover:text-white'
                     }`}
                   >
-                    {epSearchOpen ? (
-                      <X className="h-4 w-4" strokeWidth={2.25} />
-                    ) : (
-                      <Search className="h-4 w-4" strokeWidth={2.25} />
-                    )}
+                    <AnimatePresence mode="wait" initial={false}>
+                      {epSearchOpen ? (
+                        <motion.span
+                          key="ep-close"
+                          initial={{ opacity: 0, rotate: -90, scale: 0.65 }}
+                          animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                          exit={{ opacity: 0, rotate: 90, scale: 0.65 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          className="inline-flex items-center justify-center"
+                        >
+                          <X className="h-4 w-4" strokeWidth={2.25} />
+                        </motion.span>
+                      ) : (
+                        <motion.span
+                          key="ep-search"
+                          initial={{ opacity: 0, rotate: 45, scale: 0.7 }}
+                          animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                          exit={{ opacity: 0, rotate: -45, scale: 0.7 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          className="inline-flex items-center justify-center"
+                        >
+                          <Search className="h-4 w-4" strokeWidth={2.25} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                   </button>
                 </div>
 
@@ -732,25 +765,36 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                   aria-pressed={!sortAsc}
                   className={`${pillBtnClass} flex h-9 w-9 shrink-0 items-center justify-center hover:bg-[#353535] hover:text-white`}
                 >
-                  {sortAsc ? (
-                    <ArrowDownNarrowWide className="h-4 w-4" strokeWidth={2.25} />
-                  ) : (
-                    <ArrowDownWideNarrow className="h-4 w-4" strokeWidth={2.25} />
-                  )}
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={sortAsc ? 'asc' : 'desc'}
+                      initial={{ opacity: 0, y: sortAsc ? -4 : 4, scale: 0.8 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: sortAsc ? 4 : -4, scale: 0.8 }}
+                      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                      className="inline-flex items-center justify-center"
+                    >
+                      {sortAsc ? (
+                        <ArrowDownNarrowWide className="h-4 w-4" strokeWidth={2.25} />
+                      ) : (
+                        <ArrowDownWideNarrow className="h-4 w-4" strokeWidth={2.25} />
+                      )}
+                    </motion.span>
+                  </AnimatePresence>
                 </button>
 
-                {/* List / Card View Segmented Switch (Compositor-only sliding pill) */}
+                {/* List / Card View Segmented Switch (Spring sliding pill) */}
                 <div
                   className="relative flex h-9 w-[74px] shrink-0 items-center rounded-full bg-[#212121] p-[3px]"
                   role="group"
                   aria-label="Episode layout"
                 >
-                  <span
+                  <motion.span
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-[3px] left-[3px] h-[30px] w-[34px] rounded-full bg-white transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                    style={{
-                      transform: viewMode === 'card' ? 'translateX(34px)' : 'translateX(0px)',
-                    }}
+                    initial={false}
+                    animate={{ x: viewMode === 'card' ? 34 : 0 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 34 }}
+                    className="pointer-events-none absolute top-[3px] left-[3px] h-[30px] w-[34px] rounded-full bg-white"
                   />
                   {(
                     [
@@ -780,18 +824,40 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
             </div>
 
             <div className="min-h-[240px]">
+            <AnimatePresence mode="wait" initial={false}>
             {episodesLoading ? (
-              <div className="min-h-[240px] flex items-center justify-center gap-2 text-xs text-[#b3b3b3]">
+              <motion.div
+                key="ep-loading"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="min-h-[240px] flex items-center justify-center gap-2 text-xs text-[#b3b3b3]"
+              >
                 <Loader2 className="w-5 h-5 animate-spin text-[#e50914]" />
                 <span>Loading episodes...</span>
-              </div>
+              </motion.div>
             ) : filteredEpisodes.length === 0 ? (
-              <div className="min-h-[240px] flex items-center justify-center text-center">
+              <motion.div
+                key="ep-empty"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="min-h-[240px] flex items-center justify-center text-center"
+              >
                 <p className="text-sm text-[#8c8c8c]">No episodes found for this selection.</p>
-              </div>
+              </motion.div>
             ) : viewMode === 'card' ? (
               /* Card View aligned symmetrically to layout-container */
-              <div className="-mx-4 md:-mx-8 xl:-mx-12">
+              <motion.div
+                key="ep-card-view"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="-mx-4 md:-mx-8 xl:-mx-12"
+              >
                 <HorizontalRail ariaLabel="Episodes" gap={12}>
                 {filteredEpisodes.map((ep) => {
                   const formattedRuntime = formatMinutesShort(ep.runtime);
@@ -903,10 +969,17 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                   );
                 })}
                 </HorizontalRail>
-              </div>
+              </motion.div>
             ) : (
               /* List View (Visible slim scrollbar, seamless boundary scroll, zero floating overlap) */
-              <div className="space-y-4">
+              <motion.div
+                key="ep-list-view"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-4"
+              >
                 <div className="relative">
                   <div
                     ref={epListScrollRef}
@@ -1087,52 +1160,62 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                           </div>
 
                           {/* Mobile Expanded Drawer */}
-                          {isMobileOpen && (
-                            <div className="mv-accordion-in border-t border-white/[0.06] px-3 pb-3 pt-2.5 md:hidden space-y-3">
-                              {rowMeta && (
-                                <p className="text-[12px] tabular-nums text-[#8c8c8c]">
-                                  {rowMeta}
-                                </p>
-                              )}
-                              {ep.overview && (
-                                <p className="text-[13px] leading-[1.55] text-[#b3b3b3]">
-                                  {ep.overview}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onPlay({
-                                      item: detail,
-                                      seasonNumber: ep.seasonNumber ?? selectedSeason,
-                                      episode: ep,
-                                      animeAudio,
-                                    })
-                                  }
-                                  className="mv-btn mv-btn--primary mv-btn--sm"
-                                >
-                                  <Play className="w-3.5 h-3.5 fill-current" />
-                                  <span>Play</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenDownload({
-                                      item: detail,
-                                      seasonNumber: ep.seasonNumber ?? selectedSeason,
-                                      episode: ep,
-                                      animeAudio,
-                                    })
-                                  }
-                                  className="mv-btn mv-btn--secondary mv-btn--sm"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>Download</span>
-                                </button>
-                              </div>
-                            </div>
-                          )}
+                          <AnimatePresence initial={false}>
+                            {isMobileOpen && (
+                              <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                                className="overflow-hidden md:hidden"
+                              >
+                                <div className="border-t border-white/[0.06] px-3 pb-3 pt-2.5 space-y-3">
+                                  {rowMeta && (
+                                    <p className="text-[12px] tabular-nums text-[#8c8c8c]">
+                                      {rowMeta}
+                                    </p>
+                                  )}
+                                  {ep.overview && (
+                                    <p className="text-[13px] leading-[1.55] text-[#b3b3b3]">
+                                      {ep.overview}
+                                    </p>
+                                  )}
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onPlay({
+                                          item: detail,
+                                          seasonNumber: ep.seasonNumber ?? selectedSeason,
+                                          episode: ep,
+                                          animeAudio,
+                                        })
+                                      }
+                                      className="mv-btn mv-btn--primary mv-btn--sm"
+                                    >
+                                      <Play className="w-3.5 h-3.5 fill-current" />
+                                      <span>Play</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenDownload({
+                                          item: detail,
+                                          seasonNumber: ep.seasonNumber ?? selectedSeason,
+                                          episode: ep,
+                                          animeAudio,
+                                        })
+                                      }
+                                      className="mv-btn mv-btn--secondary mv-btn--sm"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>Download</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
                       );
                     })}
@@ -1157,8 +1240,9 @@ export const TitleDetailView: React.FC<TitleDetailViewProps> = ({
                     </button>
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
             </div>
           </section>
         )}

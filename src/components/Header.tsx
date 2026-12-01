@@ -18,7 +18,7 @@ interface HeaderProps {
   onSelectMedia: (item: MediaItem) => void;
 }
 
-const SEARCH_TRANSITION = { duration: 0.58, ease: [0.22, 1, 0.36, 1] as const };
+const SEARCH_TRANSITION = { duration: 0.42, ease: [0.22, 1, 0.36, 1] as const };
 
 interface MarkerRect {
   left: number;
@@ -33,6 +33,7 @@ function useSlidingMarker(
   activeDep: string | number | null,
 ) {
   const [rect, setRect] = useState<MarkerRect | null>(null);
+  const [visible, setVisible] = useState(false);
   const [animated, setAnimated] = useState(false);
   const mountedRef = useRef(false);
 
@@ -42,7 +43,7 @@ function useSlidingMarker(
     const activeEl = activeNodes && activeNodes.length > 0 ? activeNodes[activeNodes.length - 1] : null;
     if (!container || !activeEl) {
       mountedRef.current = false;
-      setRect(null);
+      setVisible(false);
       return;
     }
 
@@ -59,6 +60,7 @@ function useSlidingMarker(
       mountedRef.current = true;
       setAnimated(false);
       setRect(prevCached);
+      setVisible(true);
       let raf2 = 0;
       const raf1 = requestAnimationFrame(() => {
         raf2 = requestAnimationFrame(() => {
@@ -75,6 +77,7 @@ function useSlidingMarker(
     setAnimated(mountedRef.current);
     mountedRef.current = true;
     setRect(nextRect);
+    setVisible(true);
   }, [cacheKey, containerRef, activeDep]);
 
   useEffect(() => {
@@ -96,7 +99,7 @@ function useSlidingMarker(
   const style: React.CSSProperties = {
     transform: `translateX(${rect?.left ?? 0}px)`,
     width: rect?.width ?? 0,
-    opacity: rect ? 1 : 0,
+    opacity: visible && rect ? 1 : 0,
     transition: animated
       ? 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), width 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease'
       : 'opacity 0.2s ease',
@@ -247,13 +250,13 @@ export const Header: React.FC<HeaderProps> = ({
   const desktopSearchOpen = searchOpen && isDesktop;
   const mobileSearchOpen = searchOpen && !isDesktop;
 
-  // Reveal search results panel crisply after the 160ms inline crossfade
+  // Reveal search results panel crisply while the nav bar expands leftward
   useEffect(() => {
     if (!desktopSearchOpen) {
       setPanelVisible(false);
       return;
     }
-    const timer = window.setTimeout(() => setPanelVisible(true), 160);
+    const timer = window.setTimeout(() => setPanelVisible(true), 220);
     return () => window.clearTimeout(timer);
   }, [desktopSearchOpen]);
 
@@ -367,34 +370,41 @@ export const Header: React.FC<HeaderProps> = ({
               <ShaniFlixMark className="shrink-0 h-8 md:h-9 w-auto" />
             </a>
 
-            {/* Right Unified Nav Cluster (Desktop) — Fixed-width container prevents any icon/tab shift */}
-            <nav
+            {/* Right Unified Nav Cluster (Desktop) — Right-anchored fixed icons, smooth leftward expansion on Search */}
+            <motion.nav
               ref={desktopNavHostRef}
-              className="header-search-cluster relative hidden md:flex items-center h-10 w-[467px] shrink-0 pl-1 pr-1 rounded-[12px] border border-white/[0.08] bg-[#181818] shadow-[0_12px_32px_-14px_rgba(0,0,0,0.85)]"
+              initial={false}
+              animate={{ width: desktopSearchOpen ? 528 : 467 }}
+              transition={SEARCH_TRANSITION}
+              className="header-search-cluster relative hidden md:flex items-center h-10 shrink-0 pl-1 pr-1 rounded-[12px] border border-white/[0.08] bg-[#181818] shadow-[0_12px_32px_-14px_rgba(0,0,0,0.85)]"
               aria-label="Main navigation"
             >
-              <div
-                className="relative h-10 w-[348px] shrink-0 overflow-hidden"
-              >
+              <div className="relative h-10 flex-1 min-w-0 overflow-hidden">
                 <AnimatePresence initial={false} mode="sync">
                   {desktopSearchOpen ? (
                     <motion.div
                       key="search-field"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      initial={{ opacity: 0, x: 18 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 14 }}
+                      transition={SEARCH_TRANSITION}
                       className="absolute inset-0 z-10 h-10 flex items-center gap-1.5 pl-2 pr-1"
                     >
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center text-[#8c8c8c]" aria-hidden="true">
+                      <motion.span
+                        initial={{ opacity: 0, scale: 0.75 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ duration: 0.28, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center text-[#8c8c8c]"
+                        aria-hidden="true"
+                      >
                         <SearchIcon size={15} />
-                      </span>
+                      </motion.span>
                       <HeaderSearch
                         onClose={handleCloseSearchAnimated}
                         panelHostRef={desktopNavHostRef}
                         panelVisible={panelVisible && !panelClosing}
                         panelPlacement="below"
-                        autoFocusDelay={40}
+                        autoFocusDelay={60}
                         onPlay={onPlayMedia}
                         onSelect={onSelectMedia}
                       />
@@ -403,11 +413,11 @@ export const Header: React.FC<HeaderProps> = ({
                     <motion.div
                       key="nav-links"
                       ref={desktopNavLinksRef}
-                      initial={false}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                      className="relative flex items-center gap-0.5 h-10 w-[348px] whitespace-nowrap"
+                      initial={{ opacity: 0, x: -12 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -12 }}
+                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                      className="relative ml-auto flex items-center gap-0.5 h-10 w-[348px] whitespace-nowrap"
                     >
                       <span
                         aria-hidden="true"
@@ -458,26 +468,39 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-hidden="true"
               />
 
-              {desktopSearchOpen ? (
-                <button
-                  type="button"
-                  onClick={handleCloseSearchAnimated}
-                  className={iconBtnClass}
-                  aria-label="Close search"
-                >
-                  <X size={16} strokeWidth={1.75} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenSearch}
-                  aria-label="Search"
-                  aria-expanded={false}
-                  className={iconBtnClass}
-                >
-                  <SearchIcon size={16} />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={desktopSearchOpen ? handleCloseSearchAnimated : onOpenSearch}
+                aria-label={desktopSearchOpen ? 'Close search' : 'Search'}
+                aria-expanded={desktopSearchOpen}
+                className={iconBtnClass}
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  {desktopSearchOpen ? (
+                    <motion.span
+                      key="icon-close"
+                      initial={{ opacity: 0, rotate: -90, scale: 0.65 }}
+                      animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                      exit={{ opacity: 0, rotate: 90, scale: 0.65 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="inline-flex items-center justify-center"
+                    >
+                      <X size={16} strokeWidth={1.75} />
+                    </motion.span>
+                  ) : (
+                    <motion.span
+                      key="icon-search"
+                      initial={{ opacity: 0, rotate: 45, scale: 0.7 }}
+                      animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                      exit={{ opacity: 0, rotate: -45, scale: 0.7 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="inline-flex items-center justify-center"
+                    >
+                      <SearchIcon size={16} />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </button>
 
               <button
                 type="button"
@@ -526,19 +549,23 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#e50914]" />
                 )}
               </button>
-            </nav>
+            </motion.nav>
           </div>
         </div>
       </header>
 
-      {/* Original Floating Mobile Bottom Dock + Expanding Inline Dock Search */}
+      {/* Original Floating Mobile Bottom Dock */}
       <div
         className="fixed bottom-0 left-0 right-0 z-40 pointer-events-none md:hidden"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 12px)' }}
       >
         <div className="relative flex justify-center">
           <motion.div
-            animate={{ opacity: mobileSearchOpen ? 0 : 1 }}
+            animate={{
+              opacity: mobileSearchOpen ? 0 : 1,
+              scale: mobileSearchOpen ? 0.94 : 1,
+              y: mobileSearchOpen ? 8 : 0,
+            }}
             transition={SEARCH_TRANSITION}
             className={mobileSearchOpen ? 'pointer-events-none' : 'pointer-events-auto'}
             aria-hidden={mobileSearchOpen || undefined}
@@ -617,54 +644,74 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </nav>
           </motion.div>
-
-          <AnimatePresence>
-            {mobileSearchOpen && (
-              <motion.div
-                key="dock-search"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={SEARCH_TRANSITION}
-                className="pointer-events-auto absolute inset-y-0 left-1/2 w-[min(calc(100vw-32px),420px)] -translate-x-1/2"
-              >
-                <div
-                  ref={mobileDockHostRef}
-                  className="header-search-cluster mv-dock-surface relative flex h-full items-center gap-1 p-[3px]"
-                >
-                  <span className="mv-dock-item !cursor-default" aria-hidden="true">
-                    <SearchIcon size={18} />
-                  </span>
-
-                  <div className="flex h-11 min-w-0 flex-1 items-center">
-                    <HeaderSearch
-                      onClose={onCloseSearch}
-                      panelHostRef={mobileDockHostRef}
-                      panelVisible={true}
-                      panelPlacement="above"
-                      autoFocusDelay={60}
-                      onPlay={onPlayMedia}
-                      onSelect={onSelectMedia}
-                    />
-                  </div>
-
-                  <motion.button
-                    type="button"
-                    onClick={onCloseSearch}
-                    initial={{ opacity: 0, rotate: -90, scale: 0.6 }}
-                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
-                    transition={SEARCH_TRANSITION}
-                    aria-label="Close search"
-                    className="mv-dock-item"
-                  >
-                    <X size={18} strokeWidth={1.5} />
-                  </motion.button>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </div>
       </div>
+
+      {/* Top-Anchored Mobile Search Overlay — Always stays above soft keyboard */}
+      <AnimatePresence>
+        {mobileSearchOpen && (
+          <>
+            <motion.div
+              key="mobile-search-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={onCloseSearch}
+              className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] md:hidden"
+              aria-hidden="true"
+            />
+            <div
+              className="fixed top-0 left-0 right-0 z-50 pointer-events-none md:hidden"
+              style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}
+            >
+              <div className="layout-container">
+                <motion.div
+                  key="mobile-top-search"
+                  initial={{ opacity: 0, y: -14, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -12, scale: 0.96 }}
+                  transition={SEARCH_TRANSITION}
+                  className="pointer-events-auto mx-auto w-full max-w-[460px]"
+                >
+                  <div
+                    ref={mobileDockHostRef}
+                    className="header-search-cluster mv-dock-surface relative flex h-12 items-center gap-1 p-[3px]"
+                  >
+                    <span className="mv-dock-item !h-10 !w-10 !cursor-default" aria-hidden="true">
+                      <SearchIcon size={18} />
+                    </span>
+
+                    <div className="flex h-10 min-w-0 flex-1 items-center">
+                      <HeaderSearch
+                        onClose={onCloseSearch}
+                        panelHostRef={mobileDockHostRef}
+                        panelVisible={true}
+                        panelPlacement="below"
+                        autoFocusDelay={80}
+                        onPlay={onPlayMedia}
+                        onSelect={onSelectMedia}
+                      />
+                    </div>
+
+                    <motion.button
+                      type="button"
+                      onClick={onCloseSearch}
+                      initial={{ opacity: 0, rotate: -90, scale: 0.6 }}
+                      animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                      transition={SEARCH_TRANSITION}
+                      aria-label="Close search"
+                      className="mv-dock-item !h-10 !w-10"
+                    >
+                      <X size={18} strokeWidth={1.75} />
+                    </motion.button>
+                  </div>
+                </motion.div>
+              </div>
+            </div>
+          </>
+        )}
+      </AnimatePresence>
     </>
   );
 };
