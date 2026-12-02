@@ -14,7 +14,7 @@ import type { MediaItem, MediaType } from '@/src/types/media';
 
 type FilterScope = 'all' | MediaType;
 
-const SEARCH_HISTORY_KEY = 'shaniflix_search_history_v1';
+const SEARCH_HISTORY_KEY = 'app_search_history';
 const ACCORDION_TRANSITION = { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
 
 function readSearchHistory(): string[] {

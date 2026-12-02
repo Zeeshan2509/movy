@@ -91,11 +91,11 @@ interface HlsAudioOption {
 type ServerProbeStatus = 'idle' | 'loading' | 'success' | 'error';
 
 const STORAGE_KEYS = {
-  volume: 'shaniflix_player_volume',
-  muted: 'shaniflix_player_muted',
-  favoriteServer: 'shaniflix_favorite_server',
-  subtitleSettings: 'shaniflix_subtitle_settings',
-  subtitleOff: 'shaniflix_subtitle_off',
+  volume: 'movy_player_volume',
+  muted: 'movy_player_muted',
+  favoriteServer: 'movy_favorite_server',
+  subtitleSettings: 'movy_subtitle_settings',
+  subtitleOff: 'movy_subtitle_off',
 };
 
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;

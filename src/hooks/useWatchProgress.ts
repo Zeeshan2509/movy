@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { MediaEpisode, MediaItem } from '@/src/types/media';
 
-const CONTINUE_WATCHING_KEY = 'shaniflix_continue_watching_v1';
-const PROGRESS_EVENT = 'shaniflix-watch-progress-changed';
+const CONTINUE_WATCHING_KEY = 'movy_continue_watching_v1';
+const PROGRESS_EVENT = 'movy-watch-progress-changed';
 const MAX_CONTINUE_ITEMS = 24;
 
 export interface WatchProgressRecord {
@@ -28,8 +28,8 @@ export function getEpisodeStorageKey(
   episodeNumber = 1,
 ): string {
   const id = item.tmdbId ?? item.id;
-  if (item.mediaType === 'movie') return `shaniflix_progress_movie_${id}`;
-  return `shaniflix_progress_${item.mediaType}_${id}_s${seasonNumber}_e${episodeNumber}`;
+  if (item.mediaType === 'movie') return `movy_progress_movie_${id}`;
+  return `movy_progress_${item.mediaType}_${id}_s${seasonNumber}_e${episodeNumber}`;
 }
 
 export function readEpisodeSavedTime(

@@ -54,7 +54,7 @@ interface TitleDetailViewProps {
   onToggleWatchlist: (item: MediaItem) => void;
 }
 
-const EPISODES_VIEW_KEY = 'shaniflix_episodes_view_v1';
+const EPISODES_VIEW_KEY = 'app-episodes-view';
 const EPISODE_STEP = 16;
 
 function readInitialEpisodesView(): 'list' | 'card' {

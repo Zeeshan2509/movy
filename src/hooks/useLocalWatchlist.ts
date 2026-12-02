@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CATALOG_BY_ID } from '@/src/data/catalog';
 import type { MediaItem } from '@/src/types/media';
 
-const WATCHLIST_ITEMS_KEY = 'shaniflix_watchlist_items_v1';
-const HISTORY_ITEMS_KEY = 'shaniflix_history_items_v1';
+const WATCHLIST_ITEMS_KEY = 'moviesx_watchlist_items_v2';
+const HISTORY_ITEMS_KEY = 'moviesx_history_items_v2';
+const LEGACY_WATCHLIST_IDS_KEY = 'moviesx_watchlist_v1';
+const LEGACY_HISTORY_IDS_KEY = 'moviesx_history_v1';
 const MAX_HISTORY = 30;
 
-function readItems(key: string): MediaItem[] {
+function readItems(key: string, legacyKey: string): MediaItem[] {
   try {
     const raw = window.localStorage.getItem(key);
     if (raw) {
@@ -15,6 +18,17 @@ function readItems(key: string): MediaItem[] {
           (item): item is MediaItem =>
             Boolean(item && typeof item === 'object' && item.id !== undefined && item.title),
         );
+      }
+    }
+
+    // Migrate legacy ID-only storage if present
+    const legacyRaw = window.localStorage.getItem(legacyKey);
+    if (legacyRaw) {
+      const legacyIds = JSON.parse(legacyRaw);
+      if (Array.isArray(legacyIds)) {
+        return legacyIds
+          .map((id) => (typeof id === 'number' ? CATALOG_BY_ID[id] : undefined))
+          .filter((item): item is MediaItem => Boolean(item));
       }
     }
     return [];
@@ -33,10 +47,10 @@ function writeItems(key: string, items: MediaItem[]): void {
 
 export function useLocalWatchlist() {
   const [watchlistItems, setWatchlistItems] = useState<MediaItem[]>(() =>
-    readItems(WATCHLIST_ITEMS_KEY),
+    readItems(WATCHLIST_ITEMS_KEY, LEGACY_WATCHLIST_IDS_KEY),
   );
   const [historyItems, setHistoryItems] = useState<MediaItem[]>(() =>
-    readItems(HISTORY_ITEMS_KEY),
+    readItems(HISTORY_ITEMS_KEY, LEGACY_HISTORY_IDS_KEY),
   );
 
   useEffect(() => {

@@ -23,8 +23,8 @@ import {
 } from '@/src/services/streamResolver';
 import type { DownloadRecord, MediaItem, SubtitleTrack } from '@/src/types/media';
 
-const STORAGE_KEY = 'shaniflix_downloads_v1';
-const SAVE_DIR_STORAGE_KEY = 'shaniflix_download_dir_v1';
+const STORAGE_KEY = 'moviesx_downloads_v1';
+const SAVE_DIR_STORAGE_KEY = 'moviesx_download_dir_v1';
 const MAX_DOWNLOAD_RECORDS = 60;
 
 interface StartVideoDownloadInput {
