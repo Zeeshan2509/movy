@@ -211,8 +211,6 @@ export async function expandSourcesForDownload(
             ...src,
             label: cleanLabel,
             quality: inferred,
-            downloadMode: src.downloadMode ?? 'file',
-            fileSizeBytes: src.fileSizeBytes ?? null,
           },
         ];
       }
@@ -266,8 +264,6 @@ export async function expandSourcesForDownload(
               label: cleanLabel,
               quality,
               url: toRelativeOrAbsoluteProxyUrl(uriLine, src.url),
-              downloadMode: src.downloadMode ?? 'segment',
-              fileSizeBytes: src.fileSizeBytes ?? null,
             });
           }
 
@@ -288,8 +284,6 @@ export async function expandSourcesForDownload(
             ...src,
             label: cleanLabel,
             quality: inferred,
-            downloadMode: src.downloadMode ?? 'segment',
-            fileSizeBytes: src.fileSizeBytes ?? null,
           },
         ];
       } catch {
@@ -302,8 +296,6 @@ export async function expandSourcesForDownload(
             ...src,
             label: cleanLabel,
             quality: fallbackQuality,
-            downloadMode: src.downloadMode ?? 'segment',
-            fileSizeBytes: src.fileSizeBytes ?? null,
           },
         ];
       }
@@ -956,48 +948,6 @@ export async function downloadSubtitleFile(options: {
   }
 }
 
-export interface DownloadLocationOption {
-  id: string;
-  label: string;
-  path: string;
-  description: string;
-  recommended: boolean;
-}
-
-export interface DownloadLocationsPayload {
-  os: string;
-  supportsNativeDialog: boolean;
-  currentDefault: string;
-  options: DownloadLocationOption[];
-}
-
-export function buildSingleFileDownloadUrl(
-  url: string,
-  filename: string,
-  proxyOrigin = '',
-): string {
-  const params = new URLSearchParams({
-    url,
-    filename,
-  });
-  return `${proxyOrigin}/api/streams/file?${params.toString()}`;
-}
-
-export function triggerBrowserSingleFileDownload(options: {
-  url: string;
-  filename: string;
-}): { finalFilename: string; streamUrl: string } {
-  const streamUrl = buildSingleFileDownloadUrl(options.url, options.filename);
-  const a = document.createElement('a');
-  a.href = streamUrl;
-  a.download = options.filename;
-  a.rel = 'noopener noreferrer';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  return { finalFilename: options.filename, streamUrl };
-}
-
 export async function getDefaultDownloadDir(): Promise<string> {
   if (!isTauriRuntime()) return '';
   try {
@@ -1006,26 +956,6 @@ export async function getDefaultDownloadDir(): Promise<string> {
   } catch {
     return '';
   }
-}
-
-export async function getDownloadLocations(): Promise<DownloadLocationsPayload | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return await invoke<DownloadLocationsPayload>('get_download_locations');
-  } catch {
-    return null;
-  }
-}
-
-export async function setCustomDownloadDir(pathOrSubfolder: string): Promise<string> {
-  if (!isTauriRuntime()) {
-    throw new Error('Custom folder selection is only available in the desktop/mobile app');
-  }
-  const { invoke } = await import('@tauri-apps/api/core');
-  return await invoke<string>('set_custom_download_dir', {
-    pathOrSubfolder,
-  });
 }
 
 export async function pickDownloadFolder(currentDir?: string): Promise<string | null> {
@@ -1063,7 +993,6 @@ export async function downloadViaTauriToDisk(options: {
   url: string;
   saveDir: string;
   filename: string;
-  downloadMode?: 'file' | 'segment';
   onProgress?: (payload: TauriProgressPayload) => void;
 }): Promise<{ bytesDownloaded: number; finalFilename: string; fullPath: string }> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -1088,7 +1017,6 @@ export async function downloadViaTauriToDisk(options: {
       url: options.url,
       saveDir: options.saveDir,
       filename: options.filename,
-      downloadMode: options.downloadMode ?? null,
     });
     return res;
   } finally {

@@ -87,11 +87,7 @@ export const DownloadsPage: React.FC<DownloadsPageProps> = ({ onBrowseCatalog })
     const metaParts = [
       rec.episodeLabel,
       rec.quality,
-      rec.kind === 'subtitle'
-        ? 'Subtitle'
-        : rec.downloadMode === 'file'
-          ? 'Single File'
-          : 'Segment',
+      rec.kind === 'subtitle' ? 'Subtitle' : 'Video',
     ].filter(Boolean);
 
     return (

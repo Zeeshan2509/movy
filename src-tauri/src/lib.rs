@@ -72,28 +72,6 @@ struct ResolvedSource {
     server_name: String,
     server_tag: String,
     flag_code: String,
-    download_mode: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file_size_bytes: Option<u64>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DownloadLocationOption {
-    id: String,
-    label: String,
-    path: String,
-    description: String,
-    recommended: bool,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DownloadLocationsPayload {
-    os: String,
-    supports_native_dialog: bool,
-    current_default: String,
-    options: Vec<DownloadLocationOption>,
 }
 
 #[derive(Clone, Serialize)]
@@ -321,12 +299,7 @@ fn cache_set(
     }
 }
 
-fn verify_stream_with_size(
-    url: &str,
-    is_hls: bool,
-    referer: &str,
-    origin: Option<&str>,
-) -> (bool, Option<u64>) {
+fn verify_stream_reachable(url: &str, is_hls: bool, referer: &str, origin: Option<&str>) -> bool {
     let agent = short_agent();
     if is_hls {
         let mut req = agent
@@ -337,53 +310,27 @@ fn verify_stream_with_size(
             req = req.set("Origin", orig);
         }
         let Ok(resp) = req.call() else {
-            return (false, None);
+            return false;
         };
         if resp.status() >= 400 {
-            return (false, None);
+            return false;
         }
-        let ok = resp
+        return resp
             .into_string()
             .map(|body| body.contains("#EXTM3U"))
             .unwrap_or(false);
-        return (ok, None);
     }
 
-    let mut req = agent
+    let Ok(resp) = agent
         .get(url)
         .set("User-Agent", BROWSER_UA)
         .set("Referer", referer)
-        .set("Range", "bytes=0-0");
-    if let Some(orig) = origin {
-        req = req.set("Origin", orig);
-    }
-    let Ok(resp) = req.call() else {
-        return (false, None);
+        .set("Range", "bytes=0-0")
+        .call()
+    else {
+        return false;
     };
-    let status = resp.status();
-    if status >= 400 {
-        return (false, None);
-    }
-    let mut size: Option<u64> = None;
-    if let Some(cr) = resp.header("content-range") {
-        if let Some((_, total_str)) = cr.rsplit_once('/') {
-            if let Ok(parsed) = total_str.trim().parse::<u64>() {
-                if parsed > 0 {
-                    size = Some(parsed);
-                }
-            }
-        }
-    }
-    if size.is_none() && status != 206 {
-        if let Some(cl) = resp.header("content-length") {
-            if let Ok(parsed) = cl.trim().parse::<u64>() {
-                if parsed > 0 {
-                    size = Some(parsed);
-                }
-            }
-        }
-    }
-    (true, size)
+    resp.status() < 400
 }
 
 fn encode_uri_component(s: &str) -> String {
@@ -602,8 +549,7 @@ fn resolve_single_buzz_server(
         || abs_stream_url.contains(".m3u8")
         || abs_stream_url.contains("/_stream");
 
-    let (ok, file_size) = verify_stream_with_size(&abs_stream_url, is_hls, embed_url, None);
-    if !ok {
+    if !verify_stream_reachable(&abs_stream_url, is_hls, embed_url, None) {
         return None;
     }
 
@@ -638,8 +584,6 @@ fn resolve_single_buzz_server(
             server_name: name,
             server_tag: tag,
             flag_code,
-            download_mode: if is_hls { "segment" } else { "file" }.to_string(),
-            file_size_bytes: file_size,
         }],
     })
 }
@@ -950,9 +894,7 @@ fn resolve_from_vidrock(
                         || raw_url.contains(".m3u8")
                         || raw_url.contains("/hls");
 
-                    let (ok, file_size) =
-                        verify_stream_with_size(&raw_url, is_hls, referer, Some("https://vidrock.net"));
-                    if !ok {
+                    if !verify_stream_reachable(&raw_url, is_hls, referer, Some("https://vidrock.net")) {
                         return None;
                     }
 
@@ -989,8 +931,6 @@ fn resolve_from_vidrock(
                             server_name,
                             server_tag: tag,
                             flag_code,
-                            download_mode: if is_hls { "segment" } else { "file" }.to_string(),
-                            file_size_bytes: file_size,
                         }],
                     })
                 })
@@ -1048,8 +988,7 @@ fn resolve_from_vidora(
                 scope.spawn(move || -> Option<ResolvedServer> {
                     let raw_url = src.url.filter(|u| is_allowed_http_url(u))?;
                     let is_hls = raw_url.contains(".m3u8") || !raw_url.contains(".mp4");
-                    let (ok, file_size) = verify_stream_with_size(&raw_url, is_hls, referer, None);
-                    if !ok {
+                    if !verify_stream_reachable(&raw_url, is_hls, referer, None) {
                         return None;
                     }
 
@@ -1082,8 +1021,6 @@ fn resolve_from_vidora(
                             server_name,
                             server_tag: tag,
                             flag_code: "us".to_string(),
-                            download_mode: if is_hls { "segment" } else { "file" }.to_string(),
-                            file_size_bytes: file_size,
                         }],
                     })
                 })
@@ -1152,9 +1089,7 @@ fn resolve_from_vidzee(
                         .map(|s| s.as_str())
                         .unwrap_or(referer);
 
-                    let (ok, file_size) =
-                        verify_stream_with_size(&raw_url, is_hls, custom_referer, Some(origin));
-                    if !ok {
+                    if !verify_stream_reachable(&raw_url, is_hls, custom_referer, Some(origin)) {
                         return None;
                     }
 
@@ -1198,8 +1133,6 @@ fn resolve_from_vidzee(
                             server_name: (*label).to_string(),
                             server_tag: tag,
                             flag_code,
-                            download_mode: if is_hls { "segment" } else { "file" }.to_string(),
-                            file_size_bytes: file_size,
                         }],
                     })
                 })
@@ -1728,13 +1661,12 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
 
                         if embed_url.contains(".m3u8") || embed_url.contains(".mp4") {
                             let is_hls = embed_url.contains(".m3u8");
-                            let (ok, file_size) = verify_stream_with_size(
+                            if !verify_stream_reachable(
                                 &embed_url,
                                 is_hls,
                                 "https://anime.vidy.st/",
                                 None,
-                            );
-                            if !ok {
+                            ) {
                                 return None;
                             }
                             let proxied = if is_hls {
@@ -1754,9 +1686,6 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
                                     server_name: srv_label,
                                     server_tag: tag,
                                     flag_code: "us".to_string(),
-                                    download_mode: if is_hls { "segment" } else { "file" }
-                                        .to_string(),
-                                    file_size_bytes: file_size,
                                 },
                                 Vec::new(),
                             ));
@@ -1857,8 +1786,6 @@ fn handle_anime_request(request: tiny_http::Request, query: &HashMap<String, Str
                                         server_name: srv_label,
                                         server_tag: tag,
                                         flag_code: "us".to_string(),
-                                        download_mode: "segment".to_string(),
-                                        file_size_bytes: None,
                                     },
                                     tracks,
                                 ));
@@ -2189,178 +2116,22 @@ fn normalize_display_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn is_dir_writable(dir: &Path) -> bool {
-    if fs::create_dir_all(dir).is_err() {
-        return false;
-    }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let probe = dir.join(format!(".shaniflix_write_test_{stamp}"));
-    match File::create(&probe) {
-        Ok(mut f) => {
-            let ok = f.write_all(b"ok").is_ok();
-            drop(f);
-            let _ = fs::remove_file(&probe);
-            ok
-        }
-        Err(_) => false,
-    }
-}
-
-fn collect_download_location_candidates(
-    app: &AppHandle,
-) -> Vec<(String, String, PathBuf, String, bool)> {
-    let mut raw: Vec<(String, String, PathBuf, String, bool)> = Vec::new();
-
-    #[cfg(target_os = "ios")]
-    {
-        if let Ok(doc_dir) = app.path().document_dir() {
-            raw.push((
-                "ios_documents".to_string(),
-                "Files App · Documents/ShaniFlix".to_string(),
-                doc_dir.join("ShaniFlix"),
-                "Visible in Apple Files app and always writable".to_string(),
-                true,
-            ));
-        }
-        if let Ok(dl_dir) = app.path().download_dir() {
-            raw.push((
-                "ios_downloads".to_string(),
-                "App Downloads/ShaniFlix".to_string(),
-                dl_dir.join("ShaniFlix"),
-                "App sandbox Downloads folder".to_string(),
-                false,
-            ));
-        }
-        if let Ok(data_dir) = app.path().app_local_data_dir() {
-            raw.push((
-                "ios_app_data".to_string(),
-                "Private Offline Storage".to_string(),
-                data_dir.join("Downloads"),
-                "Internal app offline container".to_string(),
-                false,
-            ));
-        }
-    }
-
-    #[cfg(target_os = "android")]
-    {
-        raw.push((
-            "android_public_downloads".to_string(),
-            "Device Downloads/ShaniFlix".to_string(),
-            PathBuf::from("/storage/emulated/0/Download/ShaniFlix"),
-            "Shared Android Downloads folder".to_string(),
-            true,
-        ));
-        raw.push((
-            "android_public_movies".to_string(),
-            "Device Movies/ShaniFlix".to_string(),
-            PathBuf::from("/storage/emulated/0/Movies/ShaniFlix"),
-            "Shared Android Movies folder".to_string(),
-            false,
-        ));
-        if let Ok(dl_dir) = app.path().download_dir() {
-            raw.push((
-                "android_app_downloads".to_string(),
-                "App Downloads/ShaniFlix".to_string(),
-                dl_dir.join("ShaniFlix"),
-                "App-scoped Downloads directory".to_string(),
-                false,
-            ));
-        }
-        if let Ok(vid_dir) = app.path().video_dir() {
-            raw.push((
-                "android_app_movies".to_string(),
-                "App Movies/ShaniFlix".to_string(),
-                vid_dir.join("ShaniFlix"),
-                "App-scoped Movies directory".to_string(),
-                false,
-            ));
-        }
-        if let Ok(doc_dir) = app.path().document_dir() {
-            raw.push((
-                "android_app_docs".to_string(),
-                "App Documents/ShaniFlix".to_string(),
-                doc_dir.join("ShaniFlix"),
-                "App-scoped Documents directory".to_string(),
-                false,
-            ));
-        }
-        if let Ok(data_dir) = app.path().app_local_data_dir() {
-            raw.push((
-                "android_internal".to_string(),
-                "Internal Offline Storage".to_string(),
-                data_dir.join("Downloads"),
-                "Private internal storage (always writable)".to_string(),
-                false,
-            ));
-        }
-    }
-
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        if let Some(dl_dir) = app.path().download_dir().ok().or_else(dirs::download_dir) {
-            raw.push((
-                "desktop_downloads".to_string(),
-                "Downloads/ShaniFlix".to_string(),
-                dl_dir.join("ShaniFlix"),
-                "Default system Downloads folder".to_string(),
-                true,
-            ));
-        }
-        if let Some(vid_dir) = app.path().video_dir().ok().or_else(dirs::video_dir) {
-            raw.push((
-                "desktop_videos".to_string(),
-                "Videos/ShaniFlix".to_string(),
-                vid_dir.join("ShaniFlix"),
-                "User Videos library folder".to_string(),
-                false,
-            ));
-        }
-        if let Some(doc_dir) = app.path().document_dir().ok().or_else(dirs::document_dir) {
-            raw.push((
-                "desktop_documents".to_string(),
-                "Documents/ShaniFlix".to_string(),
-                doc_dir.join("ShaniFlix"),
-                "User Documents folder".to_string(),
-                false,
-            ));
-        }
-    }
-
-    if raw.is_empty() {
-        let fallback = std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(|home| PathBuf::from(home).join("Downloads").join("ShaniFlix"))
-            .unwrap_or_else(|| PathBuf::from("Downloads").join("ShaniFlix"));
-        raw.push((
-            "fallback_downloads".to_string(),
-            "Downloads/ShaniFlix".to_string(),
-            fallback,
-            "Default downloads folder".to_string(),
-            true,
-        ));
-    }
-
-    raw
-}
-
 fn resolve_default_download_path(app: &AppHandle) -> PathBuf {
-    let candidates = collect_download_location_candidates(app);
-    for (_, _, path, _, _) in &candidates {
-        if is_dir_writable(path) {
-            return path.clone();
-        }
-    }
-    if let Some((_, _, first, _, _)) = candidates.into_iter().next() {
-        let _ = fs::create_dir_all(&first);
-        return first;
-    }
-    let fallback = PathBuf::from("Downloads").join("ShaniFlix");
-    let _ = fs::create_dir_all(&fallback);
-    fallback
+    let base_downloads = app
+        .path()
+        .download_dir()
+        .ok()
+        .or_else(dirs::download_dir)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join("Downloads"))
+        })
+        .unwrap_or_else(|| PathBuf::from("Downloads"));
+
+    let target = base_downloads.join("ShaniFlix");
+    let _ = fs::create_dir_all(&target);
+    target
 }
 
 #[tauri::command]
@@ -2372,100 +2143,6 @@ fn get_proxy_origin() -> String {
 #[tauri::command]
 fn get_default_download_dir(app: AppHandle) -> String {
     normalize_display_path(&resolve_default_download_path(&app))
-}
-
-#[tauri::command]
-async fn get_download_locations(app: AppHandle) -> Result<DownloadLocationsPayload, String> {
-    let app_clone = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let current_default = normalize_display_path(&resolve_default_download_path(&app_clone));
-        let candidates = collect_download_location_candidates(&app_clone);
-        let mut seen = HashSet::new();
-        let mut options = Vec::new();
-
-        for (id, label, path, description, recommended) in candidates {
-            let norm = normalize_display_path(&path);
-            if !seen.insert(norm.clone()) {
-                continue;
-            }
-            if is_dir_writable(&path) {
-                options.push(DownloadLocationOption {
-                    id,
-                    label,
-                    path: norm,
-                    description,
-                    recommended,
-                });
-            }
-        }
-
-        if options.is_empty() {
-            options.push(DownloadLocationOption {
-                id: "default".to_string(),
-                label: "Default App Storage".to_string(),
-                path: current_default.clone(),
-                description: "App download folder".to_string(),
-                recommended: true,
-            });
-        } else if !options.iter().any(|o| o.recommended) {
-            options[0].recommended = true;
-        }
-
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let supports_native_dialog = true;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let supports_native_dialog = false;
-
-        DownloadLocationsPayload {
-            os: std::env::consts::OS.to_string(),
-            supports_native_dialog,
-            current_default,
-            options,
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn set_custom_download_dir(
-    app: AppHandle,
-    path_or_subfolder: String,
-) -> Result<String, String> {
-    let trimmed = path_or_subfolder.trim().to_string();
-    if trimmed.is_empty() || trimmed.to_ascii_lowercase().contains("%userprofile%") {
-        return Err("Please enter a valid folder path or subfolder name".to_string());
-    }
-
-    let app_clone = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let is_plain_subfolder =
-            !trimmed.contains('/') && !trimmed.contains('\\') && !trimmed.contains(':');
-        let candidate = if is_plain_subfolder {
-            let clean_sub: String = trimmed
-                .chars()
-                .filter(|c| !matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
-                .collect();
-            let clean_sub = clean_sub.trim().trim_matches('.');
-            if clean_sub.is_empty() {
-                return Err("Invalid subfolder name".to_string());
-            }
-            resolve_default_download_path(&app_clone).join(clean_sub)
-        } else {
-            PathBuf::from(&trimmed)
-        };
-
-        if !is_dir_writable(&candidate) {
-            return Err(format!(
-                "Cannot write to {} (blocked by OS storage permissions)",
-                normalize_display_path(&candidate)
-            ));
-        }
-
-        Ok(normalize_display_path(&candidate))
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2534,7 +2211,6 @@ async fn download_file_to_path(
     url: String,
     save_dir: String,
     filename: String,
-    download_mode: Option<String>,
 ) -> Result<TauriDownloadResult, String> {
     let _ = ensure_proxy_server_started();
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -2551,18 +2227,12 @@ async fn download_file_to_path(
     {
         resolve_default_download_path(&app)
     } else {
-        let candidate = PathBuf::from(save_dir.trim());
-        if is_dir_writable(&candidate) {
-            candidate
-        } else {
-            resolve_default_download_path(&app)
-        }
+        PathBuf::from(save_dir.trim())
     };
 
     let app_clone = app.clone();
     let id_clone = download_id.clone();
     let flag_clone = Arc::clone(&cancel_flag);
-    let single_file_mode = download_mode.as_deref() == Some("file");
 
     let result = tauri::async_runtime::spawn_blocking(move || {
         fs::create_dir_all(&resolved_dir)
@@ -2573,25 +2243,14 @@ async fn download_file_to_path(
             || target_url.to_ascii_lowercase().contains(".m3u8");
 
         if is_hls {
-            if single_file_mode {
-                download_hls_single_file_to_disk(
-                    &app_clone,
-                    &id_clone,
-                    &target_url,
-                    &resolved_dir,
-                    &filename,
-                    &flag_clone,
-                )
-            } else {
-                download_hls_to_disk(
-                    &app_clone,
-                    &id_clone,
-                    &target_url,
-                    &resolved_dir,
-                    &filename,
-                    &flag_clone,
-                )
-            }
+            download_hls_to_disk(
+                &app_clone,
+                &id_clone,
+                &target_url,
+                &resolved_dir,
+                &filename,
+                &flag_clone,
+            )
         } else {
             download_direct_to_disk(
                 &app_clone,
@@ -2611,206 +2270,6 @@ async fn download_file_to_path(
     }
 
     result
-}
-
-fn download_hls_single_file_to_disk(
-    app: &AppHandle,
-    download_id: &str,
-    initial_url: &str,
-    save_dir: &Path,
-    filename: &str,
-    cancel_flag: &AtomicBool,
-) -> Result<TauriDownloadResult, String> {
-    let agent = media_agent();
-    let mut playlist_url = initial_url.to_string();
-    let mut playlist_text: String;
-
-    loop {
-        if cancel_flag.load(Ordering::Relaxed) {
-            return Err("Download cancelled".to_string());
-        }
-        emit_progress(app, download_id, 2, "Preparing single-file stream...", 0, None);
-        let resp = agent
-            .get(&playlist_url)
-            .call()
-            .map_err(|e| format!("Playlist fetch failed: {e}"))?;
-        let final_url = resp.get_url().to_string();
-        if !final_url.is_empty() {
-            playlist_url = final_url;
-        }
-        playlist_text = resp
-            .into_string()
-            .map_err(|e| format!("Invalid playlist text: {e}"))?;
-
-        if playlist_text.contains("#EXT-X-STREAM-INF") {
-            let base = Url::parse(&playlist_url).map_err(|e| e.to_string())?;
-            let lines: Vec<&str> = playlist_text.lines().collect();
-            let mut best_url: Option<String> = None;
-            let mut best_bw: i64 = -1;
-            for i in 0..lines.len() {
-                let line = lines[i].trim();
-                if line.starts_with("#EXT-X-STREAM-INF") {
-                    let bw = extract_bandwidth(line).unwrap_or(0);
-                    if let Some(next_line) = lines.get(i + 1) {
-                        let next_trim = next_line.trim();
-                        if !next_trim.is_empty() && !next_trim.starts_with('#') && bw >= best_bw {
-                            if let Ok(abs) = base.join(next_trim) {
-                                best_bw = bw;
-                                best_url = Some(resolve_proxy_target(abs.as_str()));
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(next_playlist) = best_url {
-                playlist_url = next_playlist;
-                continue;
-            }
-        }
-        break;
-    }
-
-    let base = Url::parse(&playlist_url).map_err(|e| e.to_string())?;
-    let mut init_url: Option<String> = None;
-    let mut segment_urls: Vec<String> = Vec::new();
-
-    for line in playlist_text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with("#EXT-X-MAP:") {
-            if let Some(pos) = trimmed.find("URI=\"") {
-                let rest = &trimmed[pos + 5..];
-                if let Some(end) = rest.find('"') {
-                    if let Ok(abs) = base.join(&rest[..end]) {
-                        init_url = Some(resolve_proxy_target(abs.as_str()));
-                    }
-                }
-            }
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        if let Ok(abs) = base.join(trimmed) {
-            segment_urls.push(resolve_proxy_target(abs.as_str()));
-        }
-    }
-
-    if segment_urls.is_empty() {
-        return Err("No media found in stream playlist".to_string());
-    }
-
-    let is_mp4 = init_url.is_some();
-    let final_filename = format!(
-        "{}.{}",
-        strip_video_extension(filename),
-        if is_mp4 { "mp4" } else { "ts" }
-    );
-    let final_path = save_dir.join(&final_filename);
-    let part_path = save_dir.join(format!("{final_filename}.part"));
-
-    let file = File::create(&part_path)
-        .map_err(|e| format!("Failed creating {}: {e}", part_path.display()))?;
-    let mut writer = BufWriter::new(file);
-    let mut bytes_downloaded: u64 = 0;
-    let mut buf = [0u8; 65536];
-
-    if let Some(ref init_u) = init_url {
-        if let Ok(resp) = agent.get(init_u).call() {
-            let mut reader = resp.into_reader();
-            loop {
-                let n = reader.read(&mut buf).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                if writer.write_all(&buf[..n]).is_err() {
-                    drop(writer);
-                    let _ = fs::remove_file(&part_path);
-                    return Err("Failed writing init header".to_string());
-                }
-                bytes_downloaded += n as u64;
-            }
-        }
-    }
-
-    let total_segs = segment_urls.len();
-    let mut last_emit = Instant::now();
-
-    for (idx, seg_url) in segment_urls.iter().enumerate() {
-        if cancel_flag.load(Ordering::Relaxed) {
-            drop(writer);
-            let _ = fs::remove_file(&part_path);
-            return Err("Download cancelled".to_string());
-        }
-        let resp = agent
-            .get(seg_url)
-            .call()
-            .map_err(|e| format!("Stream read failed: {e}"))?;
-        let mut reader = resp.into_reader();
-        loop {
-            if cancel_flag.load(Ordering::Relaxed) {
-                drop(writer);
-                let _ = fs::remove_file(&part_path);
-                return Err("Download cancelled".to_string());
-            }
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| format!("Stream read error: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            if let Err(e) = writer.write_all(&buf[..n]) {
-                drop(writer);
-                let _ = fs::remove_file(&part_path);
-                return Err(format!("Disk write error: {e}"));
-            }
-            bytes_downloaded += n as u64;
-
-            if last_emit.elapsed() >= Duration::from_millis(180) {
-                let pct = ((((idx + 1) as f64) / (total_segs as f64)) * 98.0)
-                    .round()
-                    .clamp(1.0, 98.0) as u8;
-                emit_progress(
-                    app,
-                    download_id,
-                    pct,
-                    &format!("Streaming single file ({pct}%)"),
-                    bytes_downloaded,
-                    None,
-                );
-                last_emit = Instant::now();
-            }
-        }
-    }
-
-    writer
-        .flush()
-        .map_err(|e| format!("Failed flushing file: {e}"))?;
-    drop(writer);
-
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
-    }
-    fs::rename(&part_path, &final_path)
-        .map_err(|e| format!("Failed saving file: {e}"))?;
-
-    let full_path = normalize_display_path(&final_path);
-    emit_progress(
-        app,
-        download_id,
-        100,
-        &format!("Saved to {full_path}"),
-        bytes_downloaded,
-        Some(bytes_downloaded),
-    );
-
-    Ok(TauriDownloadResult {
-        bytes_downloaded,
-        final_filename,
-        full_path,
-    })
 }
 
 fn download_hls_to_disk(
@@ -3154,8 +2613,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_proxy_origin,
             get_default_download_dir,
-            get_download_locations,
-            set_custom_download_dir,
             pick_download_folder,
             download_file_to_path,
             cancel_tauri_download

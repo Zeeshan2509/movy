@@ -218,7 +218,6 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
   const [recentSearches, setRecentSearches] = useState<string[]>(() => readSearchHistory());
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const [panelHeight, setPanelHeight] = useState(0);
-  const [maxPanelHeight, setMaxPanelHeight] = useState(440);
 
   const [results, setResults] = useState<MediaItem[]>([]);
   const [page, setPage] = useState(1);
@@ -373,59 +372,25 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
   const isTypingDebounce = query.trim().length > 0 && query.trim() !== debouncedQuery;
   const showInitialSpinner = (loading || isTypingDebounce) && !loadingMore;
 
-  // Dynamic visualViewport height measurement + ResizeObserver so dropdown stays visible above virtual keyboard
+  // Original Movy ResizeObserver height measurement for smooth dropdown reveal
   useEffect(() => {
     if (!panelOpen) {
       setPanelHeight(0);
       return;
     }
-
-    const computeCap = () => {
-      const vv = window.visualViewport;
-      const vvHeight = vv ? vv.height : window.innerHeight;
-      const hostRect = panelHostRef.current?.getBoundingClientRect();
-      if (hostRect && panelPlacement === 'below') {
-        const roomBelow = Math.floor(vvHeight - hostRect.bottom - 18);
-        return Math.max(150, Math.min(440, roomBelow));
-      }
-      return Math.max(160, Math.min(Math.floor(0.7 * vvHeight), 440));
-    };
+    const contentEl = contentRef.current;
+    if (!contentEl) return;
 
     const measure = () => {
-      const cap = computeCap();
-      setMaxPanelHeight(cap);
-      const contentEl = contentRef.current;
-      if (contentEl) {
-        setPanelHeight(Math.min(contentEl.scrollHeight, cap));
-      }
+      const cap = Math.min(0.7 * window.innerHeight, 440);
+      setPanelHeight(Math.min(contentEl.scrollHeight, cap));
     };
 
-    const contentEl = contentRef.current;
-    const ro = contentEl ? new ResizeObserver(measure) : null;
-    if (ro && contentEl) ro.observe(contentEl);
-
-    const vv = window.visualViewport;
-    vv?.addEventListener('resize', measure);
-    vv?.addEventListener('scroll', measure);
-    window.addEventListener('resize', measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(contentEl);
     measure();
-
-    return () => {
-      ro?.disconnect();
-      vv?.removeEventListener('resize', measure);
-      vv?.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
-    };
-  }, [
-    panelOpen,
-    panelHostRef,
-    panelPlacement,
-    results.length,
-    recentSearches.length,
-    hasQuery,
-    showInitialSpinner,
-    scope,
-  ]);
+    return () => ro.disconnect();
+  }, [panelOpen, results.length, recentSearches.length, hasQuery, showInitialSpinner, scope]);
 
   return (
     <>
@@ -457,8 +422,7 @@ export const HeaderSearch: React.FC<HeaderSearchProps> = ({
               >
                 <div
                   ref={scrollRef}
-                  style={{ maxHeight: `${maxPanelHeight}px` }}
-                  className="overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y scrollbar-styles"
+                  className="max-h-[min(70vh,440px)] overflow-y-auto overflow-x-hidden scrollbar-styles"
                 >
                   <div ref={contentRef}>
                     {/* Scope Filter Pills */}

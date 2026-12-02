@@ -87,7 +87,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   const [subQuery, setSubQuery] = useState('');
   const [errorReason, setErrorReason] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [downloadMethod, setDownloadMethod] = useState<'file' | 'segment'>('file');
 
   // Sync initial context and hydrate show/anime metadata when modal opens
   useEffect(() => {
@@ -330,21 +329,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
     );
   }, [subtitles, subQuery]);
 
-  const displayedSources = useMemo(() => {
-    if (sources.length === 0) return [];
-    const list = [...sources];
-    if (downloadMethod === 'file') {
-      list.sort((a, b) => {
-        const aDirect = a.kind !== 'hls' ? 0 : 1;
-        const bDirect = b.kind !== 'hls' ? 0 : 1;
-        return aDirect - bDirect;
-      });
-      return list;
-    }
-    const hlsOnly = list.filter((s) => s.kind === 'hls');
-    return hlsOnly.length > 0 ? hlsOnly : list;
-  }, [sources, downloadMethod]);
-
   if (!open || !item) return null;
 
   const isEpisodic = item.mediaType === 'tv' || item.mediaType === 'anime';
@@ -368,13 +352,10 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
     const isMkv = source.kind !== 'hls' && decodeURIComponent(source.url).toLowerCase().includes('.mkv');
     const ext = source.kind === 'hls' ? 'ts' : isMkv ? 'mkv' : 'mp4';
     const filename = `${baseFileName} [${source.quality}].${ext}`;
-    const effectiveMode: 'file' | 'segment' =
-      source.kind !== 'hls' ? 'file' : downloadMethod;
     startVideoDownload({
       item,
       episodeLabel: episodeBadge,
       quality: source.quality,
-      downloadMode: effectiveMode,
       filename,
       url: source.url,
     });
@@ -569,93 +550,41 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             <>
               {/* Video Quality Section */}
               <section className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#8c8c8c]">
                     Video Quality
                   </h3>
-                  {displayedSources.length > 0 && (
+                  {sources.length > 0 && (
                     <span className="text-[11px] text-[#8c8c8c] tabular-nums">
-                      {displayedSources.length} {displayedSources.length === 1 ? 'option' : 'options'}
+                      {sources.length} {sources.length === 1 ? 'option' : 'options'}
                     </span>
                   )}
                 </div>
 
-                {sources.length > 0 && (
-                  <div className="rounded-xl bg-[#181818] border border-white/[0.08] p-2 space-y-1.5">
-                    <div
-                      className="grid grid-cols-2 gap-1 rounded-lg bg-[#121212] p-1 border border-white/[0.05]"
-                      role="tablist"
-                      aria-label="Download Method"
-                    >
-                      {(
-                        [
-                          { id: 'file', label: 'File-Based' },
-                          { id: 'segment', label: 'Segment-Based' },
-                        ] as const
-                      ).map((modeTab) => {
-                        const active = downloadMethod === modeTab.id;
-                        return (
-                          <button
-                            key={modeTab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setDownloadMethod(modeTab.id)}
-                            className={`h-8 rounded-md text-xs font-semibold transition ${
-                              active
-                                ? 'bg-white text-[#0f0f0f] shadow-sm'
-                                : 'text-[#9e9e9e] hover:text-white'
-                            }`}
-                          >
-                            {modeTab.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="px-1 text-[11px] text-[#8c8c8c]">
-                      {downloadMethod === 'file'
-                        ? 'Prebuilt MP4/MKV or sequential single-file transfer with low memory usage.'
-                        : 'Parallel 4-stream HLS segment transfer merged on completion.'}
-                    </p>
-                  </div>
-                )}
-
-                {displayedSources.length > 0 ? (
+                {sources.length > 0 ? (
                   <div className="space-y-2">
-                    {displayedSources.map((src) => {
-                      const effectiveMode: 'file' | 'segment' =
-                        src.kind !== 'hls' ? 'file' : downloadMethod;
-                      const matched = downloads.find(
-                        (d) =>
-                          d.url === src.url &&
-                          (d.downloadMode ?? 'segment') === effectiveMode,
-                      );
+                    {sources.map((src) => {
+                      const matched = downloads.find((d) => d.url === src.url);
                       const isActive = matched?.status === 'downloading';
                       const isDone = matched?.status === 'completed';
                       const tierTag = getQualityTierTag(src.quality);
-                      const isPrebuiltFile = src.kind !== 'hls';
-                      const formatLabel = isPrebuiltFile
-                        ? decodeURIComponent(src.url).toLowerCase().includes('.mkv')
-                          ? 'MKV File'
-                          : 'MP4 File'
-                        : effectiveMode === 'file'
-                          ? 'Single File'
-                          : 'HLS Segments';
-                      const sizeLabel =
-                        src.fileSizeBytes && src.fileSizeBytes > 0
-                          ? formatDownloadBytes(src.fileSizeBytes)
-                          : null;
+                      const formatLabel =
+                        src.kind === 'hls'
+                          ? 'HLS (.ts)'
+                          : decodeURIComponent(src.url).toLowerCase().includes('.mkv')
+                            ? 'MKV'
+                            : 'MP4';
 
                       return (
                         <div
-                          key={`${src.id}-${effectiveMode}`}
+                          key={src.id}
                           className="rounded-xl bg-[#181818] border border-white/[0.08] p-3 space-y-2"
                         >
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex items-center gap-2.5 min-w-0">
                               <Film className="w-4 h-4 text-[#b3b3b3] shrink-0" />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
+                                <div className="flex items-center gap-2">
                                   <p className="text-sm font-semibold text-white truncate">
                                     {src.quality}
                                   </p>
@@ -664,16 +593,9 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                                       {tierTag}
                                     </span>
                                   )}
-                                  {isPrebuiltFile && (
-                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-[10px] font-semibold text-emerald-300 uppercase tracking-wide shrink-0">
-                                      Prebuilt
-                                    </span>
-                                  )}
                                 </div>
                                 <p className="text-[11px] text-[#8c8c8c] truncate">
-                                  {[src.label, src.note, formatLabel, sizeLabel]
-                                    .filter(Boolean)
-                                    .join(' · ')}
+                                  {[src.label, src.note, formatLabel].filter(Boolean).join(' · ')}
                                 </p>
                               </div>
                             </div>

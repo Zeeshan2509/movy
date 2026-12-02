@@ -554,7 +554,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </header>
 
-      {/* Original Floating Mobile Bottom Dock */}
+      {/* Original Floating Mobile Bottom Dock + Expanding Inline Dock Search */}
       <div
         className="fixed bottom-0 left-0 right-0 z-40 pointer-events-none md:hidden"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 12px)' }}
@@ -564,7 +564,6 @@ export const Header: React.FC<HeaderProps> = ({
             animate={{
               opacity: mobileSearchOpen ? 0 : 1,
               scale: mobileSearchOpen ? 0.94 : 1,
-              y: mobileSearchOpen ? 8 : 0,
             }}
             transition={SEARCH_TRANSITION}
             className={mobileSearchOpen ? 'pointer-events-none' : 'pointer-events-auto'}
@@ -644,74 +643,54 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </nav>
           </motion.div>
+
+          <AnimatePresence>
+            {mobileSearchOpen && (
+              <motion.div
+                key="dock-search"
+                initial={{ opacity: 0, scale: 0.94, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 6 }}
+                transition={SEARCH_TRANSITION}
+                className="pointer-events-auto absolute inset-y-0 left-1/2 w-[min(calc(100vw-32px),420px)] -translate-x-1/2"
+              >
+                <div
+                  ref={mobileDockHostRef}
+                  className="header-search-cluster mv-dock-surface relative flex h-full items-center gap-1 p-[3px]"
+                >
+                  <span className="mv-dock-item !cursor-default" aria-hidden="true">
+                    <SearchIcon size={18} />
+                  </span>
+
+                  <div className="flex h-11 min-w-0 flex-1 items-center">
+                    <HeaderSearch
+                      onClose={onCloseSearch}
+                      panelHostRef={mobileDockHostRef}
+                      panelVisible={true}
+                      panelPlacement="above"
+                      autoFocusDelay={60}
+                      onPlay={onPlayMedia}
+                      onSelect={onSelectMedia}
+                    />
+                  </div>
+
+                  <motion.button
+                    type="button"
+                    onClick={onCloseSearch}
+                    initial={{ opacity: 0, rotate: -90, scale: 0.6 }}
+                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                    transition={SEARCH_TRANSITION}
+                    aria-label="Close search"
+                    className="mv-dock-item"
+                  >
+                    <X size={18} strokeWidth={1.5} />
+                  </motion.button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
-
-      {/* Top-Anchored Mobile Search Overlay — Always stays above soft keyboard */}
-      <AnimatePresence>
-        {mobileSearchOpen && (
-          <>
-            <motion.div
-              key="mobile-search-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={onCloseSearch}
-              className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] md:hidden"
-              aria-hidden="true"
-            />
-            <div
-              className="fixed top-0 left-0 right-0 z-50 pointer-events-none md:hidden"
-              style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}
-            >
-              <div className="layout-container">
-                <motion.div
-                  key="mobile-top-search"
-                  initial={{ opacity: 0, y: -14, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -12, scale: 0.96 }}
-                  transition={SEARCH_TRANSITION}
-                  className="pointer-events-auto mx-auto w-full max-w-[460px]"
-                >
-                  <div
-                    ref={mobileDockHostRef}
-                    className="header-search-cluster mv-dock-surface relative flex h-12 items-center gap-1 p-[3px]"
-                  >
-                    <span className="mv-dock-item !h-10 !w-10 !cursor-default" aria-hidden="true">
-                      <SearchIcon size={18} />
-                    </span>
-
-                    <div className="flex h-10 min-w-0 flex-1 items-center">
-                      <HeaderSearch
-                        onClose={onCloseSearch}
-                        panelHostRef={mobileDockHostRef}
-                        panelVisible={true}
-                        panelPlacement="below"
-                        autoFocusDelay={80}
-                        onPlay={onPlayMedia}
-                        onSelect={onSelectMedia}
-                      />
-                    </div>
-
-                    <motion.button
-                      type="button"
-                      onClick={onCloseSearch}
-                      initial={{ opacity: 0, rotate: -90, scale: 0.6 }}
-                      animate={{ opacity: 1, rotate: 0, scale: 1 }}
-                      transition={SEARCH_TRANSITION}
-                      aria-label="Close search"
-                      className="mv-dock-item !h-10 !w-10"
-                    >
-                      <X size={18} strokeWidth={1.75} />
-                    </motion.button>
-                  </div>
-                </motion.div>
-              </div>
-            </div>
-          </>
-        )}
-      </AnimatePresence>
     </>
   );
 };
